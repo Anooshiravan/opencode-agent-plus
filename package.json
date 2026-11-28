@@ -1,23 +1,55 @@
 {
   "name": "opencode-agent-plus",
-  "version": "0.1.0",
-  "description": "Per-agent reminders and request settings from agent frontmatter for OpenCode v2",
+  "version": "0.6.1",
+  "description": "OpenCode plugin: safe-command auto-allow (no prompt for read-only calls), per-agent chat_template_kwargs (enable_thinking), sampling settings and system reminders from agent frontmatter. For llama.cpp, LiteLLM and OpenAI-compatible providers.",
   "license": "MIT",
   "author": "Anoosh Ahmadi",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Anooshiravan/opencode-agent-plus.git"
   },
-  "keywords": ["opencode", "opencode-plugin", "agent", "frontmatter", "llama.cpp"],
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "opencode-agent",
+    "agent",
+    "agents",
+    "frontmatter",
+    "llama.cpp",
+    "llama-cpp",
+    "litellm",
+    "openai-compatible",
+    "local-llm",
+    "chat_template_kwargs",
+    "chat-template-kwargs",
+    "enable_thinking",
+    "thinking",
+    "reasoning",
+    "temperature",
+    "sampling",
+    "top_p",
+    "min_p",
+    "system-reminder",
+    "reminder",
+    "qwen"
+  ],
   "type": "module",
+  "scripts": {
+    "test": "bun test ./src"
+  },
   "exports": {
     ".": "./src/index.ts",
     "./tui": "./src/tui.tsx"
   },
-  "files": ["src"],
+  "files": [
+    "src"
+  ],
   "peerDependencies": {
-    "@opentui/core": ">=0.5.8",
-    "@opentui/solid": ">=0.5.8",
+    "@opentui/core": ">=0.7.0",
+    "@opentui/solid": ">=0.7.0",
     "solid-js": ">=1.9.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15"
   }
 }

@@ -1,4 +1,4 @@
-import { readdir, readFile } from "node:fs/promises"
+import { readdir, readFile, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import path from "node:path"
 
@@ -9,16 +9,22 @@ const GLOBAL_DIR =
   path.join(process.env.XDG_CONFIG_HOME || path.join(homedir(), ".config"), "opencode")
 export const BODY = [
   "temperature",
-  "top_p",
-  "top_k",
-  "min_p",
-  "presence_penalty",
-  "repeat_penalty",
   "max_completion_tokens",
   "reasoning_budget_tokens",
+  "reasoning_effort",
 ]
 export const TEMPLATE_KWARGS = ["enable_thinking"]
-const WHOLE_NUMBERS = ["top_k", "max_completion_tokens", "reasoning_budget_tokens"]
+const WHOLE_NUMBERS = ["max_completion_tokens", "reasoning_budget_tokens"]
+// Safe value ranges for the sampling settings.
+const RANGES: Record<string, [number, number]> = {
+  temperature: [0, 1],
+  max_completion_tokens: [1024, 32768],
+  reasoning_budget_tokens: [1024, 8192],
+}
+// Settings sent as text, with the values they accept.
+const CHOICES: Record<string, string[]> = {
+  reasoning_effort: ["low", "medium", "high", "xhigh"],
+}
 const OPENCODE_KEYS = [
   "description",
   "mode",
@@ -31,7 +37,7 @@ const OPENCODE_KEYS = [
   "disabled",
   "request",
 ]
-const KNOWN = new Set([...OPENCODE_KEYS, "reminder", "reminder_file", ...BODY, ...TEMPLATE_KWARGS])
+const KNOWN = new Set([...OPENCODE_KEYS, "reminder", "on_error_command", "safe_commands", "max_word_repeat", "max_tool_repeat", "manual_green_light", "manual_green_light_words", "auto_green_light", "pondering", "misplaced_tag_filter", "clockwork", "verifier", "verifier_max_nags", "tools_override", "show_settings_on_sidebar", ...BODY, ...TEMPLATE_KWARGS])
 
 export const read = (file: string) => readFile(file, "utf8").catch(() => "")
 
@@ -84,6 +90,90 @@ export function frontmatter(text: string): Record<string, string> {
   return result
 }
 
+// Rewrites one top-level `key: value` in the frontmatter, adding it when missing.
+// A previous `|` block value is replaced by the new single line.
+// The menu order of agent-plus settings; setFrontmatter keeps these keys
+// first in the frontmatter, in this order. Other keys keep their order below.
+const SETTING_ORDER = [
+  "reminder",
+  "safe_commands",
+  "verifier",
+  "verifier_max_nags",
+  "pondering",
+  "clockwork",
+  "tools_override",
+  "on_error_command",
+  "manual_green_light",
+  "manual_green_light_words",
+  "auto_green_light",
+  "max_word_repeat",
+  "max_tool_repeat",
+  "misplaced_tag_filter",
+  "reasoning_effort",
+  "temperature",
+  "show_settings_on_sidebar",
+]
+
+// Groups top-level key lines (with their block continuations) and returns
+// them with the SETTING_ORDER keys first, in order, then the rest as-is.
+function reorder(lines: string[]) {
+  const entries: { key: string; lines: string[] }[] = []
+  for (const l of lines) {
+    const m = l.match(/^(\w[\w-]*):/)
+    if (m) entries.push({ key: m[1], lines: [l] })
+    else if (entries.length) entries[entries.length - 1].lines.push(l)
+  }
+  const known = SETTING_ORDER.filter((k) => entries.some((e) => e.key === k)).flatMap((k) => entries.filter((e) => e.key === k).flatMap((e) => e.lines))
+  const rest = entries.filter((e) => !SETTING_ORDER.includes(e.key)).flatMap((e) => e.lines)
+  return [...known, ...rest]
+}
+
+export function setFrontmatter(text: string, key: string, value: string) {
+  const safe = /^[\w ./:,[\]{}-]*$/
+  const quote = safe.test(value) ? value : !value.includes("'") ? `'${value}'` : JSON.stringify(value)
+  const line = `${key}: ${quote}`
+  const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---/)
+  if (!match) return `---\n${line}\n---\n${text}`
+  const lines = match[1].split(/\r?\n/)
+  const i = lines.findIndex((l) => new RegExp(`^${key}:`).test(l))
+  if (i < 0) lines.push(line)
+  else {
+    const block = /\|\s*$/.test(lines[i])
+    lines[i] = line
+    if (block) while (i + 1 < lines.length && (!lines[i + 1].trim() || /^\s/.test(lines[i + 1]))) lines.splice(i + 1, 1)
+  }
+  return `---\n${reorder(lines).join("\n")}\n---${text.slice(match[0].length)}`
+}
+
+// Removes one top-level key from the frontmatter (including a `|` block value).
+export function removeFrontmatter(text: string, key: string) {
+  const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---/)
+  if (!match) return text
+  const lines = match[1].split(/\r?\n/)
+  const i = lines.findIndex((l) => new RegExp(`^${key}:`).test(l))
+  if (i < 0) return text
+  const block = /\|\s*$/.test(lines[i])
+  lines.splice(i, 1)
+  if (block) while (i < lines.length && (!lines[i].trim() || /^\s/.test(lines[i]))) lines.splice(i, 1)
+  return `---\n${lines.join("\n")}\n---${text.slice(match[0].length)}`
+}
+
+// Sets one agent-plus setting in the agent's .md file; false when the file is not found.
+export async function writeAgentSetting(directory: string, agent: string, key: string, value: string) {
+  const { file, text } = await agentFile(directory, agent)
+  if (!file) return false
+  await writeFile(file, setFrontmatter(text, key, value), "utf8")
+  return true
+}
+
+// Removes one agent-plus setting from the agent's .md file.
+export async function removeAgentSetting(directory: string, agent: string, key: string) {
+  const { file, text } = await agentFile(directory, agent)
+  if (!file) return false
+  await writeFile(file, removeFrontmatter(text, key), "utf8")
+  return true
+}
+
 // Number of single-letter edits to turn `a` into `b`.
 function distance(a: string, b: string) {
   let row = Array.from({ length: b.length + 1 }, (_, j) => j)
@@ -98,7 +188,7 @@ function distance(a: string, b: string) {
 
 // Unknown keys that look like a misspelled known key, as "wrong → right".
 // Other unknown keys are left alone: they may belong to another plugin.
-export function misspelledKeys(keys: Record<string, string>) {
+function misspelledKeys(keys: Record<string, string>) {
   return Object.keys(keys).flatMap((key) => {
     if (KNOWN.has(key)) return []
     const match = [...KNOWN].find((known) => {
@@ -110,28 +200,70 @@ export function misspelledKeys(keys: Record<string, string>) {
 }
 
 // Converts a request setting to its JSON value, or gives an error text when the value is wrong.
-export function requestValue(key: string, value: string): { value: number | boolean } | { error: string } {
+export function requestValue(key: string, value: string): { value: number | boolean | string } | { error: string } {
   if (TEMPLATE_KWARGS.includes(key)) {
     if (value === "true" || value === "false") return { value: value === "true" }
     return { error: `${key}: must be true or false` }
   }
+  if (key in CHOICES) {
+    if (CHOICES[key].includes(value)) return { value }
+    return { error: `${key}: must be one of ${CHOICES[key].join(", ")}` }
+  }
   const number = Number(value)
   if (value === "" || Number.isNaN(number)) return { error: `${key}: must be a number` }
   if (WHOLE_NUMBERS.includes(key) && !Number.isInteger(number)) return { error: `${key}: must be a whole number` }
+  const range = RANGES[key]
+  if (range && (number < range[0] || number > range[1])) return { error: `${key}: must be between ${range[0]} and ${range[1]}` }
   return { value: number }
 }
 
-// Everything wrong in an agent file: misspelled keys, wrong values and a missing reminder_file.
-export async function problems(file: string, keys: Record<string, string>) {
+// Everything wrong in an agent file: misspelled keys and wrong values.
+export async function problems(keys: Record<string, string>) {
+  const safeCommands =
+    keys.safe_commands && !["allow", "off"].includes(keys.safe_commands)
+      ? [`safe_commands: must be allow or off`]
+      : []
+  const maxWordRepeat =
+    keys.max_word_repeat && !["on", "off"].includes(keys.max_word_repeat)
+      ? [`max_word_repeat: must be on or off`]
+      : []
+  const maxToolRepeat =
+    keys.max_tool_repeat && !/^\d+$/.test(keys.max_tool_repeat)
+      ? [`max_tool_repeat: must be a whole number`]
+      : []
+  const greenLight =
+    keys.manual_green_light && !["on", "off"].includes(keys.manual_green_light)
+      ? [`manual_green_light: must be on or off`]
+      : []
+  const autoGreenLight =
+    keys.auto_green_light && !["on", "off"].includes(keys.auto_green_light)
+      ? [`auto_green_light: must be on or off`]
+      : []
+  const pondering =
+    keys.pondering && !["on", "off"].includes(keys.pondering)
+      ? [`pondering: must be on or off`]
+      : []
+  const misplacedTagFilter =
+    keys.misplaced_tag_filter && !["on", "off"].includes(keys.misplaced_tag_filter)
+      ? [`misplaced_tag_filter: must be on or off`]
+      : []
+  const clockwork =
+    keys.clockwork && !["on", "off"].includes(keys.clockwork)
+      ? [`clockwork: must be on or off`]
+      : []
+  const showSettings =
+    keys.show_settings_on_sidebar && !["on", "off"].includes(keys.show_settings_on_sidebar)
+      ? [`show_settings_on_sidebar: must be on or off`]
+      : []
+  const toolOverrides =
+    keys.tools_override !== undefined && !keys.tools_override.trim()
+      ? [`tools_override: must name a JSON file`]
+      : []
   const wrong = [...BODY, ...TEMPLATE_KWARGS]
     .filter((k) => k in keys)
     .flatMap((k) => {
       const result = requestValue(k, keys[k])
       return "error" in result ? [result.error] : []
     })
-  const missing =
-    keys.reminder_file && !(await read(path.resolve(path.dirname(file), keys.reminder_file)))
-      ? [`reminder_file: ${keys.reminder_file} not found or empty`]
-      : []
-  return [...misspelledKeys(keys), ...wrong, ...missing]
+  return [...misspelledKeys(keys), ...wrong, ...safeCommands, ...maxWordRepeat, ...maxToolRepeat, ...greenLight, ...autoGreenLight, ...pondering, ...misplacedTagFilter, ...clockwork, ...toolOverrides, ...showSettings]
 }
