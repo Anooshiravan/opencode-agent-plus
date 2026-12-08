@@ -189,6 +189,7 @@ export default {
                 </text>
               </box>
               <Show when={open()}>
+              <box selectable={false} onMouseUp={() => void openSettings()}>
               <For each={shown()}>
                 {(line) => {
                   if (line === "Pondering:" || line === "Predictions:")
@@ -211,7 +212,7 @@ export default {
                       >
                         {key === "cache" ? "○" : "•"}
                       </text>
-                      <text fg={theme.text.base} wrapMode="none" truncate flexShrink={0}>
+                      <text fg={theme.text.base} wrapMode="none" truncate flexShrink={0} selectable={false}>
                         <b>{key}</b>
                       </text>
                       <text
@@ -227,6 +228,7 @@ export default {
                   )
                 }}
               </For>
+              </box>
               </Show>
             </box>
           </Show>
