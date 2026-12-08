@@ -1,6 +1,7 @@
-// Safe-command checks for the `safe_commands: allow` frontmatter key.
-// The permission hook (index.ts) asks: is this action + resource list read-only enough
-// to skip the ask window? Anything doubtful stays on the normal path (config rules, prompt).
+// Read-only checks used by auto mode (automode.ts) to let safe calls through
+// without an LLM judge. The permission hook (automode.ts) asks: is this action
+// + resource list read-only enough to skip the judge? Anything doubtful goes to
+// the judge.
 
 // Read-only tool actions that need no further checks.
 const SAFE_ACTIONS = new Set(["read", "glob", "grep", "websearch"])
@@ -9,7 +10,7 @@ const SAFE_ACTIONS = new Set(["read", "glob", "grep", "websearch"])
 const SAFE_COMMANDS = new Set([
   "ls", "cat", "head", "tail", "wc", "find", "grep", "rg", "sort", "uniq", "diff",
   "pwd", "echo", "whoami", "uname", "date", "du", "df", "file", "which", "type",
-  "tree", "stat", "env", "printenv", "basename", "dirname", "realpath",
+  "tree", "stat", "env", "printenv", "basename", "dirname", "realpath", "sleep",
 ])
 
 const GIT_SUBS = new Set(["status", "log", "diff", "show", "branch", "remote", "ls-files", "blame", "describe"])
@@ -124,7 +125,7 @@ function safeSsh(args: string[]): boolean {
       // "-L 8080:host:80" style: the value is the next word; the flag itself decides.
       const flag = arg.split("=")[0].toLowerCase()
       if (SSH_UNSAFE_FLAGS.has(flag)) return false
-      if (/^-[jklmobic]$/.test(flag) && !arg.includes("=")) i++ // skip this flag's value
+      if (/^-[jklmobicp]$/.test(flag) && !arg.includes("=")) i++ // skip this flag's value
       continue
     }
     if (!rest.length) {

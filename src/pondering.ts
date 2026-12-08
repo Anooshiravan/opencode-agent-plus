@@ -51,10 +51,9 @@ const PREDICT_NOTE = [
 ].join("\n")
 
 export async function pondering(ctx: any, { settings }: { settings: (agent: string) => Promise<{ keys: Record<string, string> }> }) {
-  const shared = ((globalThis as any).__agentPlusPondering ??= { busy: new Set<string>(), done: new Set<string>() })
+  const shared = ((globalThis as any).__agentPlusPondering ??= { busy: new Set<string>() })
   shared.ready ??= new Map<string, string>() // backfill when an older load created the object
   const busy = shared.busy as Set<string> // a ponder is running for this session
-  const done = shared.done as Set<string> // this session already pondered this turn
   const ready = shared.ready as Map<string, string> // shared: any copy's hook can inject the note
 
   const controller = new AbortController()
@@ -117,13 +116,24 @@ export async function pondering(ctx: any, { settings }: { settings: (agent: stri
         } catch (error) {
           log(`pondering: predict failed session=${sessionID} error=${String(error)}`)
         }
+        // The ponder itself: think ahead, store the note for the next real turn.
+        try {
+          const { text: ponder } = await ctx.session.generate({ sessionID, prompt: NOTE })
+          const note = String(ponder).trim()
+          if (note && !/^skip\b/i.test(note)) {
+            ready.set(sessionID, note)
+            log(`pondering: pondered session=${sessionID} len=${note.length}`)
+          } else {
+            log(`pondering: ponder skipped session=${sessionID}`)
+          }
+        } catch (error) {
+          log(`pondering: ponder failed session=${sessionID} error=${String(error)}`)
+        }
         setStatus(sessionID, "idle")
         busy.delete(sessionID)
-        done.add(sessionID) // one ponder per user message
       } catch (error) {
         setStatus(sessionID, "idle")
         busy.delete(sessionID)
-        done.add(sessionID) // even a failed ponder counts for this turn
         log(`pondering: failed session=${sessionID} error=${String(error)}`)
       }
     }

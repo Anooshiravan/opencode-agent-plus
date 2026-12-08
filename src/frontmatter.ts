@@ -8,18 +8,30 @@ const GLOBAL_DIR =
   process.env.OPENCODE_CONFIG_DIR ||
   path.join(process.env.XDG_CONFIG_HOME || path.join(homedir(), ".config"), "opencode")
 export const BODY = [
+  "reasoning_effort",
+  "thinking_token_budget",
   "temperature",
   "max_completion_tokens",
   "reasoning_budget_tokens",
-  "reasoning_effort",
 ]
 export const TEMPLATE_KWARGS = ["enable_thinking"]
-const WHOLE_NUMBERS = ["max_completion_tokens", "reasoning_budget_tokens"]
+// The frontmatter key for the thinking token budget, and the request-body names
+// servers use for it. The probe finds which ones the server accepts; the set value
+// is then sent under every accepted name.
+export const THINKING_BUDGET_KEY = "thinking_token_budget"
+export const THINKING_BUDGET_NAMES = [
+  { key: "reasoning_budget_tokens", build: (n: number) => ({ reasoning_budget_tokens: n }) },
+  { key: "thinking_budget_tokens", build: (n: number) => ({ thinking_budget_tokens: n }) },
+  { key: "thinking_token_budget", build: (n: number) => ({ thinking_token_budget: n }) },
+  { key: "thinking_budget", build: (n: number) => ({ thinking_budget: n }) },
+]
+const WHOLE_NUMBERS = ["max_completion_tokens", "reasoning_budget_tokens", "thinking_token_budget"]
 // Safe value ranges for the sampling settings.
 const RANGES: Record<string, [number, number]> = {
   temperature: [0, 1],
   max_completion_tokens: [1024, 32768],
   reasoning_budget_tokens: [1024, 8192],
+  thinking_token_budget: [1, 32768],
 }
 // Settings sent as text, with the values they accept.
 const CHOICES: Record<string, string[]> = {
@@ -37,7 +49,7 @@ const OPENCODE_KEYS = [
   "disabled",
   "request",
 ]
-const KNOWN = new Set([...OPENCODE_KEYS, "reminder", "on_error_command", "safe_commands", "max_word_repeat", "max_tool_repeat", "manual_green_light", "manual_green_light_words", "auto_green_light", "pondering", "misplaced_tag_filter", "clockwork", "verifier", "verifier_max_nags", "tools_override", "show_settings_on_sidebar", ...BODY, ...TEMPLATE_KWARGS])
+const KNOWN = new Set([...OPENCODE_KEYS, "reminder", "greenlight", "greenlight_words", "automode", "judge_thinking", "pondering", "tag_filter", "clockwork", "verifier", "verifier_every", "shrink_tools", "show_settings_on_sidebar", "max_tool_repeat", ...BODY, ...TEMPLATE_KWARGS])
 
 export const read = (file: string) => readFile(file, "utf8").catch(() => "")
 
@@ -96,20 +108,18 @@ export function frontmatter(text: string): Record<string, string> {
 // first in the frontmatter, in this order. Other keys keep their order below.
 const SETTING_ORDER = [
   "reminder",
-  "safe_commands",
-  "verifier",
-  "verifier_max_nags",
-  "pondering",
+  "automode",
+  "judge_thinking",
   "clockwork",
-  "tools_override",
-  "on_error_command",
-  "manual_green_light",
-  "manual_green_light_words",
-  "auto_green_light",
-  "max_word_repeat",
-  "max_tool_repeat",
-  "misplaced_tag_filter",
+  "verifier",
+  "verifier_every",
+  "pondering",
+  "tag_filter",
+  "shrink_tools",
+  "greenlight",
+  "greenlight_words",
   "reasoning_effort",
+  "thinking_token_budget",
   "temperature",
   "show_settings_on_sidebar",
 ]
@@ -219,51 +229,15 @@ export function requestValue(key: string, value: string): { value: number | bool
 
 // Everything wrong in an agent file: misspelled keys and wrong values.
 export async function problems(keys: Record<string, string>) {
-  const safeCommands =
-    keys.safe_commands && !["allow", "off"].includes(keys.safe_commands)
-      ? [`safe_commands: must be allow or off`]
-      : []
-  const maxWordRepeat =
-    keys.max_word_repeat && !["on", "off"].includes(keys.max_word_repeat)
-      ? [`max_word_repeat: must be on or off`]
-      : []
-  const maxToolRepeat =
-    keys.max_tool_repeat && !/^\d+$/.test(keys.max_tool_repeat)
-      ? [`max_tool_repeat: must be a whole number`]
-      : []
-  const greenLight =
-    keys.manual_green_light && !["on", "off"].includes(keys.manual_green_light)
-      ? [`manual_green_light: must be on or off`]
-      : []
-  const autoGreenLight =
-    keys.auto_green_light && !["on", "off"].includes(keys.auto_green_light)
-      ? [`auto_green_light: must be on or off`]
-      : []
-  const pondering =
-    keys.pondering && !["on", "off"].includes(keys.pondering)
-      ? [`pondering: must be on or off`]
-      : []
-  const misplacedTagFilter =
-    keys.misplaced_tag_filter && !["on", "off"].includes(keys.misplaced_tag_filter)
-      ? [`misplaced_tag_filter: must be on or off`]
-      : []
-  const clockwork =
-    keys.clockwork && !["on", "off"].includes(keys.clockwork)
-      ? [`clockwork: must be on or off`]
-      : []
-  const showSettings =
-    keys.show_settings_on_sidebar && !["on", "off"].includes(keys.show_settings_on_sidebar)
-      ? [`show_settings_on_sidebar: must be on or off`]
-      : []
-  const toolOverrides =
-    keys.tools_override !== undefined && !keys.tools_override.trim()
-      ? [`tools_override: must name a JSON file`]
-      : []
+  const ON_OFF = ["greenlight", "automode", "judge_thinking", "pondering", "tag_filter", "clockwork", "shrink_tools", "show_settings_on_sidebar"]
+  const flags = ON_OFF.flatMap((k) => (keys[k] && !["on", "off"].includes(keys[k]) ? [`${k}: must be on or off`] : []))
+  const toolRepeat =
+    keys.max_tool_repeat && !/^\d+$/.test(keys.max_tool_repeat) ? ["max_tool_repeat: must be a whole number"] : []
   const wrong = [...BODY, ...TEMPLATE_KWARGS]
     .filter((k) => k in keys)
     .flatMap((k) => {
       const result = requestValue(k, keys[k])
       return "error" in result ? [result.error] : []
     })
-  return [...misspelledKeys(keys), ...wrong, ...safeCommands, ...maxWordRepeat, ...maxToolRepeat, ...greenLight, ...autoGreenLight, ...pondering, ...misplacedTagFilter, ...clockwork, ...toolOverrides, ...showSettings]
+  return [...misspelledKeys(keys), ...wrong, ...flags, ...toolRepeat]
 }

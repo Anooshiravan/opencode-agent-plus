@@ -1,59 +1,24 @@
-# OpenCode source
+# AGENTS.md
 
-The OpenCode source code is at `/ai/forks/opencode`. Look there to find
-settings, behavior, and implementation details. Update it (`git pull`)
-before use; it may be stale.
+OpenCode plugin (TypeScript, ESM). No build step, no runtime dependencies — peerDependencies (`@opentui/*`, `solid-js`) are provided by OpenCode itself. Installed by copying the repo into `~/.config/opencode/plugins/opencode-agent-plus/`.
 
-# Install (for agents)
+## Commands
 
-1. Copy the repo into the global plugins folder; plugins there load
-   automatically, no config entry needed:
+- `bun test ./src` — unit tests (this is what `npm test` runs).
+- `bun test ./test` — hook/endpoint tests; NOT covered by `npm test`. Uses `test/mock-ctx.ts` (mock OpenCode ctx) and `test/fake-llm.ts` (local SSE server on port 4599).
+- No lint, typecheck, or formatter config exists. Don't invent commands.
 
-   ```bash
-   rsync -a --exclude=.git <THIS_REPO_DIR>/ ~/.config/opencode/plugins/opencode-agent-plus/
-   ```
+## Structure
 
-   Or add it to the `plugins` array in `~/.config/opencode/opencode.json`:
+- `src/index.ts` — server-side plugin entry; registers each feature hook in order (order matters: e.g. greenlight before anti-loop so denied calls aren't counted).
+- `src/tui.tsx` — TUI half (Solid/OpenTUI); root `tui.tsx` and `index.ts` are re-export shims only.
+- One file per feature in `src/` (automode, clockwork, verifier, pondering, ...), each gated by a frontmatter key.
+- `src/frontmatter.ts` — the list of supported keys and validation. New keys must be added here AND to the README key table.
+- `templates/tools-override.json` — not referenced by code; manual template only.
 
-   ```json
-   { "plugins": ["opencode-agent-plus"] }
-   ```
+## Gotchas
 
-2. Restart the opencode server so the plugin loads:
-
-   ```bash
-   opencode service restart
-   ```
-
-3. Verify: start a session with an agent whose frontmatter sets a
-   setting (e.g. `temperature: 1`). The sidebar shows an "Agent-plus"
-   section, and a toast reports loaded or lists frontmatter problems.
-
-# Deploy local changes (for agents)
-
-Copy the repo into the live plugin directory. Always exclude `node_modules` and
-`local`, or rsync copies thousands of files and hangs:
-
-```bash
-rsync -a --exclude=.git --exclude=node_modules --exclude=local <THIS_REPO_DIR>/ ~/.config/opencode/plugins/opencode-agent-plus/
-```
-
-Then restart the server (the user runs this, do not run it yourself):
-
-```bash
-opencode service restart
-```
-
-Notes:
-
-- The plugin needs no dependencies or build step; opencode loads
-  `src/index.ts` (server) and `src/tui.tsx` (TUI) directly.
-- Debug lines always go to opencode's main log
-  (`~/.local/share/opencode/log/opencode.log`), prefixed `agent-plus:`.
-- Settings live in agent `.md` frontmatter; see README.md for keys.
-
-# Versioning
-
-Never guess or assume a version number. Only bump when the user gives the
-exact version (e.g. "bump to 0.6.1"). If told to "bump" without a number,
-ask which version.
+- Tests run under Bun, not Node (`bun:test`, `Bun.serve`).
+- Reminder/pondering messages are injected into outgoing requests only, never saved to chat history — keep that invariant.
+- `TODO.md` and `verifier.status` are gitignored local artifacts; don't commit or treat them as source.
+- Settings with a wrong value are silently not sent; problems are logged once per agent (see `src/index.ts` comments).

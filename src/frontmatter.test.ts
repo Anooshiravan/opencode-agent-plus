@@ -19,7 +19,7 @@ test("no frontmatter, empty, and unknown keys", () => {
 })
 
 test("reports misspelled keys and wrong values", async () => {
-  const found = await problems({ temprature: "1", max_word_repeat: "maybe" })
+  const found = await problems({ temprature: "1", greenlight: "maybe" })
   expect(found).toContain("temprature → temperature")
-  expect(found).toContain("max_word_repeat: must be on or off")
+  expect(found).toContain("greenlight: must be on or off")
 })

@@ -9,6 +9,7 @@
 // one atomically renames the file (claim) and only it answers.
 import path from "node:path"
 import { watchFile, unwatchFile, readFileSync, writeFileSync, renameSync, existsSync, rmSync, readdirSync, statSync } from "node:fs"
+import { THINKING_BUDGET_NAMES } from "./frontmatter"
 import { folder, log } from "./log"
 
 const requestFile = path.join(folder, "probe.request")
@@ -23,6 +24,38 @@ type Endpoint = { url: string; headers: Record<string, string> }
 const endpoints = new Map<string, Endpoint>()
 // Successful probes, so repeated opens are instant.
 const probed = new Map<string, string[]>()
+// Accepted thinking-budget request names per model, from the last probe.
+const budgets = new Map<string, string[]>()
+
+// The thinking-budget request names the server accepted, or undefined when unknown.
+// In-memory only: the plugin keeps no state across restarts, so the probe runs fresh.
+const bareModel = (m: string) => m.slice(m.lastIndexOf("/") + 1)
+
+export function budgetNames(model: string): string[] | undefined {
+  return budgets.get(model) ?? budgets.get(bareModel(model))
+}
+
+// Auto-probe a model's accepted budget names using the endpoint captured from its requests.
+// Called when a budgeted request arrives with no probe result yet (e.g. right after a restart).
+const probing = new Map<string, Promise<string[]>>()
+export function ensureBudgetProbe(model: string): Promise<string[]> {
+  const key = bareModel(model)
+  const running = probing.get(key)
+  if (running) return running
+  const endpoint = endpoints.get(model) ?? endpoints.get(key)
+  if (!endpoint) return Promise.resolve([])
+  // Keep the in-flight entry until after it settles (the delete runs in a
+  // later microtask), so callers that arrive during the probe share this one.
+  const p = probeBudgets(endpoint, model)
+    .then((names) => {
+      if (names.length) budgets.set(model, names)
+      return names
+    })
+    .catch(() => [] as string[])
+    .finally(() => probing.delete(key))
+  probing.set(key, p)
+  return p
+}
 
 function modelKeys(ref: any): string[] {
   const modelID = String(ref?.modelID ?? ref?.id ?? (typeof ref === "string" ? ref : "") ?? "")
@@ -75,6 +108,51 @@ async function probeEndpoint(endpoint: Endpoint, model: string): Promise<string[
   return supported.length ? supported : null
 }
 
+// One real request per thinking-budget request name, plus a no-budget baseline.
+// A name is accepted if the server clearly cuts thinking with it (under half
+// the baseline), even if it overshoots the exact number.
+const BUDGET_PROBE_TOKENS = 20
+async function probeBudgets(endpoint: Endpoint, model: string): Promise<string[]> {
+  const modelID = model.includes("/") ? model.slice(model.lastIndexOf("/") + 1) : model
+  const ask = async (extra: Record<string, any>): Promise<number | null> => {
+    try {
+      const res = await fetch(endpoint.url, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...endpoint.headers },
+        body: JSON.stringify({
+          model: modelID,
+          messages: [{ role: "user", content: "What is 17*23? Think carefully." }],
+          max_tokens: 400,
+          ...extra,
+        }),
+        signal: AbortSignal.timeout(30000),
+      })
+      if (!res.ok) return null
+      const j: any = await res.json().catch(() => null)
+      const r = j?.usage?.completion_tokens_details?.reasoning_tokens
+      return typeof r === "number" ? r : null
+    } catch {
+      return null
+    }
+  }
+  // Baseline and all names run at once, so the probe takes one request's time.
+  const [baseline, ...reasonings] = await Promise.all([
+    ask({}),
+    ...THINKING_BUDGET_NAMES.map((name) => ask(name.build(BUDGET_PROBE_TOKENS))),
+  ])
+  const base = baseline ?? 0
+  return THINKING_BUDGET_NAMES.filter((name, i) => {
+    const reasoning = reasonings[i]
+    if (reasoning === null) {
+      log(`probe: budget ${name.key} failed`)
+      return false
+    }
+    if (reasoning <= BUDGET_PROBE_TOKENS * 2) return true
+    log(`probe: budget ${name.key} ignored: reasoning_tokens=${reasoning}, budget=${BUDGET_PROBE_TOKENS}`)
+    return false
+  }).map((name) => name.key)
+}
+
 export async function probe(ctx: any) {
   // The final outbound request: URL and headers as opencode actually sends them (auth included).
   await ctx.session.hook("http.request", async (event: any) => {
@@ -89,6 +167,26 @@ export async function probe(ctx: any) {
     try {
       writeFileSync(endpointsFile, JSON.stringify(Object.fromEntries(endpoints)))
     } catch {}
+    // Log which budget options actually reach the server.
+    try {
+      const body = await event.request.clone().text()
+      let summary = ""
+      try {
+        const j = JSON.parse(body)
+        const parts: string[] = []
+        if ("thinking_budget" in j) parts.push(`thinking_budget=${j.thinking_budget}`)
+        if ("reasoning_effort" in j) parts.push(`reasoning_effort=${j.reasoning_effort}`)
+        if (j.chat_template_kwargs) parts.push(`chat_template_kwargs=${JSON.stringify(j.chat_template_kwargs)}`)
+        if (j.openaiCompatible) parts.push(`openaiCompatible=${JSON.stringify(j.openaiCompatible)}`)
+        if (j.openai) parts.push(`openai=${JSON.stringify(j.openai)}`)
+        summary = parts.join(" ") + ` | top-level keys=[${Object.keys(j).join(",")}]`
+      } catch {
+        summary = `unparseable body, len=${body.length}`
+      }
+      log(`probe: outbound body: ${summary}`)
+    } catch (e) {
+      log(`probe: outbound body unreadable ${String(e)}`)
+    }
   })
   // Restore persisted endpoints (this process may not have seen a request for this model yet).
   try {
@@ -126,13 +224,13 @@ export async function probe(ctx: any) {
     }
     if (!body?.model) return
     const model = String(body.model)
-    const write = (result: { model: string; levels?: string[]; note?: string }) => {
+    const write = (result: { model: string; levels?: string[]; budgets?: string[]; note?: string }) => {
       try {
         writeFileSync(statusFile, JSON.stringify({ ...result, at: Date.now() }))
       } catch {}
     }
-    if (probed.has(model)) {
-      write({ model, levels: probed.get(model)! })
+    if (probed.has(model) && budgets.has(model)) {
+      write({ model, levels: probed.get(model)!, budgets: budgets.get(model)! })
       return
     }
     const endpoint = endpoints.get(model) ?? endpoints.get(model.slice(model.lastIndexOf("/") + 1))
@@ -142,13 +240,20 @@ export async function probe(ctx: any) {
       return
     }
     log(`probe: start model=${model} url=${endpoint.url}`)
-    const levels = await probeEndpoint(endpoint, model).catch((e) => {
-      log(`probe: probe threw ${String(e?.stack ?? e)}`)
-      return null
-    })
+    const [levels, acceptedBudgets] = await Promise.all([
+      probeEndpoint(endpoint, model).catch((e) => {
+        log(`probe: probe threw ${String(e?.stack ?? e)}`)
+        return null
+      }),
+      probeBudgets(endpoint, model).catch((e) => {
+        log(`probe: budget probe threw ${String(e?.stack ?? e)}`)
+        return [] as string[]
+      }),
+    ])
     if (levels) probed.set(model, levels) // cache successes only, so a failure retries next time
-    log(`probe: done model=${model} levels=${levels ? levels.join(",") : "null"}`)
-    if (levels) write({ model, levels })
+    if (acceptedBudgets.length) budgets.set(model, acceptedBudgets)
+    log(`probe: done model=${model} levels=${levels ? levels.join(",") : "null"} budgets=${acceptedBudgets.join(",")}`)
+    if (levels || acceptedBudgets.length) write({ model, ...(levels ? { levels } : {}), budgets: acceptedBudgets })
     else write({ model, note: "probe failed" })
   }
   watchFile(requestFile, { interval: 200 }, () => void onRequest())

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { filterResponse } from "./misplacedtag"
+import { filterResponse } from "./tagfilter"
 
 // Runs the filter over fake SSE chunks and returns the output text.
 async function run(chunks: string[]) {

@@ -23,7 +23,7 @@ per-agent reminders), [#25753](https://github.com/anomalyco/opencode/issues/2575
 injection), [#12498](https://github.com/anomalyco/opencode/issues/12498) (config-driven agent system). All open or
 stale.
 
-### 2. Unnecessary tool calls (auto green light)
+### 2. Unnecessary tool calls (auto mode)
 
 Agents often call tools even when they could answer directly. Each wasted call costs latency, tokens, and risk.
 Research suggests models **already know** when a tool is needed — the signal is linearly decodable from hidden states
@@ -31,8 +31,8 @@ Research suggests models **already know** when a tool is needed — the signal i
 ([Sun et al., 2025, arXiv:2605.09252](https://arxiv.org/abs/2605.09252)). Prompt-only suppression cuts necessary calls
 too; reasoning about tool necessity still hurts hard tasks.
 
-**Idea:** before the first tool call of each turn, a hidden judge (same model, same context) decides whether the call
-seems justified. Deny with a reason; the model must explain or ask instead.
+**Idea:** a hidden judge reviews every permission ask and blocks the destructive or irreversible ones; the rest run
+without a prompt. Deny with a reason; the model must find a safer way or explain instead.
 
 **Related:** [tool-gates](https://github.com/camjac251/tool-gates) does rule-based gating (YAML patterns, AST parsing)
 for Claude Code and Codex. agent-plus tries model self-judgment instead — no rules to maintain.
@@ -59,7 +59,6 @@ state facts without checking — especially when the system prompt says "be conc
 turn 20.
 
 **Idea:**
-- `max_word_repeat` — cut the stream when text loops.
 - `max_tool_repeat` — deny the 6th identical call.
 - `verifier` — after each turn, a judge checks the reply against the rules and injects a correction if needed.
 
@@ -109,7 +108,6 @@ Or add it to the `plugins` list in `opencode.json`:
 ```
 
 Or, from GitHub: `"plugins": ["github:Anooshiravan/opencode-agent-plus"]`.
-Agents: follow [AGENTS.md](AGENTS.md).
 
 To update an already-installed plugin, copy all files to the plugin folder:
 
@@ -159,25 +157,23 @@ You help the user write and edit text.
 | Key | Value | Effect |
 | --- | --- | --- |
 | `reminder` | `concise`, `off`, or text (one line or a `\|` block) | Built-in or custom reminder, added as the last message of every model request |
-| `on_error_command` | shell command, one line or a `\|` block | Run when a request fails with a connection error (server off), then retry |
-| `safe_commands` | `off` (default: on) | Turn safe-command auto-allow off for this agent |
-| `max_word_repeat` | `on` or `off` (default: off) | Stop the reply when the model repeats the same text |
 | `max_tool_repeat` | whole number | Max times the same tool call may repeat in a row |
-| `manual_green_light` | `on` or `off` (default: off) | Tools run only when your message ends with an approval word |
-| `manual_green_light_words` | comma-separated words | The approval words for `manual_green_light` |
-| `auto_green_light` | `on` or `off` (default: off) | The model checks itself before the first tool call of each turn |
+| `greenlight` | `on` or `off` (default: off) | Tools run only when your message ends with an approval word |
+| `greenlight_words` | comma-separated words | The approval words for `greenlight` |
+| `automode` | `on` or `off` (default: off; on with `clockwork`) | The model judges every permission ask itself |
 | `temperature` | number from `0` to `1` | Request body |
 | `max_completion_tokens` | whole number | Request body |
 | `reasoning_budget_tokens` | whole number | Request body |
 | `reasoning_effort` | `low`, `medium`, `high` or `xhigh` | Request body |
+| `thinking_token_budget` | whole number | Request body, under every thinking-budget name the server accepts (`thinking_budget`, `chat_template_kwargs.thinking_budget`); shown as `thinking_budget` in the menu |
 | `enable_thinking` | `true` or `false` | Request body, under `chat_template_kwargs` |
-| `tools_override` | path to a JSON file (relative to the agent file) | Replace tool descriptions with your own |
+| `shrink_tools` | `on` or `off` (default: off) | Replace long tool descriptions with shorter ones |
 | `pondering` | `on` or `off` (default: off) | Run a quiet thinking request when the session goes idle |
-| `misplaced_tag_filter` | `on` or `off` (default: off) | Replace leaked tag signs in thinking/message text |
+| `tag_filter` | `on` or `off` (default: off) | Replace leaked tag signs in thinking/message text |
 | `show_settings_on_sidebar` | `on` or `off` (default: on) | Show this agent's settings in the TUI sidebar |
 | `clockwork` | `on` or `off` (default: off) | Run the agent hands-off with auto-continue |
 | `verifier` | `on` or `off` (default: off) | After each turn, judge the reply and nudge the agent to self-correct |
-| `verifier_max_nags` | number, or `fib` (default: `1`) | Max correction nudges per user turn; `fib` uses Fibonacci windows |
+| `verifier_every` | `1`, `2` or `3` (default: `1`) | Check every turn, every 2 turns, or every 3 turns |
 
 Names are sent as written. A setting with a wrong value is not sent.
 
@@ -244,43 +240,23 @@ With no problems, the toast says "agent-plus is loaded".
 The session sidebar shows an "Agent-plus" section with the settings of the session's agent. It updates when you
 switch agents or save an agent file.
 
-## Wake the server
-
-`on_error_command` runs a shell command when a model request fails with a connection error (the server is off or
-unreachable), then asks OpenCode to retry after a short delay. HTTP errors (like 500 or 429) never trigger it.
-
-```yaml
----
-on_error_command: |
-  server-on
-  curl -sf http://litellm:4000/health
----
-```
-
-It fires once per outage per session: after a request gets through, the next connection error can run it again.
-
 ## Safe commands
 
-With `shell: ask` in your `permissions`, every shell command would prompt. agent-plus skips the prompt for calls
-that can only read:
+Inside auto mode, read-only calls skip the judge and run free:
 
 - Tools: `read`, `glob`, `grep`, `websearch`
-- Commands: `ls`, `cat`, `head`, `tail`, `wc`, `find`, `grep`, `rg`, `sort`, `diff`, `pwd`, `echo`, `du`, `df`,
-  `git status/log/diff/show/branch`, `docker ps/logs/inspect`, `docker compose ps/logs`, `npm ls/view/outdated`,
-  `node --version`, `psql`/`sqlite3` with read-only queries, and `ssh host <safe command>`
+- Commands: `ls`, `cat`, `head`, `tail`, `wc`, `find`, `grep`, `rg`, `sort`, `uniq`, `diff`, `pwd`, `echo`, `whoami`,
+  `uname`, `date`, `du`, `df`, `file`, `which`, `type`, `tree`, `stat`, `env`, `printenv`, `basename`, `dirname`,
+  `realpath`, `sleep`, `git status/log/diff/show/branch/remote/ls-files/blame/describe`,
+  `docker ps/logs/inspect/images/version/top/port`, `docker compose ps/logs/config/images/top/port/version`,
+  `npm ls/list/view/outdated/ping/help`, `node --version`, `psql`/`sqlite3` with read-only queries, and
+  `ssh host <safe command>`
 - Anything with `;`, `|`, `&&`, `$( )` or redirections is checked **per part**: all parts must be safe
 
-It never overrides a configured `deny`, and only turns `ask` into `allow`. Doubtful = asked.
+It never overrides a configured `deny`. Doubtful = judged by the model.
 
-Known unsafe flags are refused, e.g. `find -exec`, `env <cmd>`, `rg --pre`, `sort -o`, `git branch -D`,
-`git log --output=`, `ssh -o ProxyCommand=`.
-
-Turn it off for one agent with `safe_commands: off` in its frontmatter.
-
-## Anti-repetition
-
-With `max_word_repeat: on`, agent-plus watches the model's reply as it streams. When the same stretch of text
-repeats 5 or more times, the reply is cut and the session is interrupted, instead of filling up with garbage.
+Known unsafe flags are refused, e.g. `find -exec`, `rg --pre`, `sort -o`, `git branch -D`, `git log --output=`,
+`ssh -o ProxyCommand=`.
 
 ## Anti-loop
 
@@ -295,56 +271,50 @@ saved to history). The model ponders where the conversation is going. The
 result rides into your next message as a `<pondering>` block, which the model
 uses silently — like the reminder, it never replies to it.
 
-## Misplaced tag filter
+## Tag filter
 
-With `misplaced_tag_filter: on`, tag signs (`<`, `>`, `|`) that leak into the
+With `tag_filter: on`, tag signs (`<`, `>`, `|`) that leak into the
 thinking or message text are swapped for safe look-alikes, so they cannot break
 the next turn. Tool calls are not touched. When a message was changed, a short
 note is added so you do not copy broken code from it.
 
 ## Green light
 
-With `manual_green_light: on`, tool calls are denied unless your latest message ends with an approval word (in its last
+With `greenlight: on`, tool calls are denied unless your latest message ends with an approval word (in its last
 3 words), like "run the tests, go". Deny messages tell you to approve or answer without tools. The `read` tool
-is always allowed. Set your own words with `manual_green_light_words: yes, do, go`.
+is always allowed. Set your own words with `greenlight_words: yes, do, go`.
 
-With `auto_green_light: on`, before the first non-read tool call of each turn a hidden judge request checks whether the call is justified. The judge denies when:
+## Auto mode
 
-- The user's last message ends with `?` or `>` (typo of `?`) — always denied, no exceptions.
-- The user is in the middle of a chat or trying to understand code.
-- The agent's intent is unclear, based on assumptions, or the tool call is irrelevant.
+With `automode: on` (turned on for you by `clockwork: on`), every permission **ask** gets a hidden judge request
+before it runs. Your `opencode.json` rules stay final: `allow` runs, `deny` is dead, only `ask` is judged. Safe
+read-only commands pass without the judge.
 
-If allowed, the tool runs normally. If denied, the model gets the judge's reason and must explain to the user or ask a question instead. The `read` tool is always allowed. The check fires once per turn and is not saved in the chat history.
+The judge is reasoning-blind: it sees only the last 3 user turns — their messages plus the bare tool calls made in
+those turns (no results, no agent replies). It blocks a call only when it is destructive or irreversible (deleting
+or overwriting data, force push, dropping databases). A destructive call is allowed when a backup of the target
+already exists.
 
-## Tool overrides
-
-With `tools_override: ＜file＞.json` (relative to the agent file), tool
-descriptions are replaced with the ones from that file. The file maps tool
-names to replacement descriptions:
-
-```json
-{
-  "bash": "Run a shell command.",
-  "read": "Read a file."
-}
-```
-
-Tools not listed keep their original description. The file is re-read only when
-it changes on disk, so the prompt cache stays warm.
+If allowed, the tool runs silently. If denied, the model gets the judge's reason and must find a safer way or explain
+to you what it tried and why it was blocked. The `read` tool is always allowed. If the judge errors or answers
+garbage, the call goes to you as a normal prompt. After 3 blocks in a row, judging stops and you get the prompts
+again.
 
 ## Clockwork
 
-With `clockwork: on`, the agent runs hands-off. Every permission ask is denied.
+With `clockwork: on`, the agent runs hands-off. Permission asks are judged by
+auto mode, which clockwork turns on.
 After each finished turn a judge request reads the plan and the work so far and
 replies with one word:
 
 - `CONTINUE` — the plugin sends a fresh "keep going" message. Every 7–10 turns
   it instead nudges the agent to re-read its plan document (PLAN.md, TODO.md,
   etc.) and list remaining work.
-- `WAIT` — the agent is waiting on a background job, so the plugin waits 30s
-  and judges again.
 - `DONE` — the plugin sends a wrap-up message. The next `DONE` sends a final
   "JOB COMPLETED" line and stops the loop.
+
+If a turn ends while the plugin is busy deciding, the notice is kept and
+handled right after — your messages are never dropped.
 
 Only agents with `clockwork: on` are affected.
 
@@ -355,8 +325,7 @@ jargon, drifting from the system prompt, losing the user's goal, unrequested act
 is found, a correction message (phrased as if from the user) is injected asking the agent to fix it. Messages always
 reach you — the verifier never blocks output.
 
-`verifier_max_nags` limits how many nudges fire per user turn: a number (`1`, `2`, …) caps it, or `fib` uses growing
-Fibonacci windows (one nudge per window, no hard cap).
+`verifier_every` sets how often the check runs: every turn (`1`), every 2 turns (`2`), or every 3 turns (`3`).
 
 ## Notes
 

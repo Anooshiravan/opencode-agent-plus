@@ -7,5 +7,5 @@ test("settings land in the request body sent to the server", async () => {
   await httpRequest(event, { settings })
 
   expect(event.options.temperature).toBe(1)
-  expect(event.options.chat_template_kwargs).toEqual({ enable_thinking: false })
+  expect(event.options.openaiCompatible.chat_template_kwargs).toEqual({ enable_thinking: false })
 })

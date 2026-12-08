@@ -10,6 +10,7 @@ const marker = path.join(folder, "debug")
 const file = path.join(folder, "debug.log")
 const MAX_BYTES = 500_000 // cheap size check per line; on pass, rewrite with the last KEEP_LINES
 const KEEP_LINES = 2000
+const MAX_LINE = 2_000 // truncate long lines (e.g. full request bodies) so the log stays small
 
 export function log(line: string) {
   if (!existsSync(marker)) return
@@ -18,6 +19,7 @@ export function log(line: string) {
       const lines = readFileSync(file, "utf8").split("\n")
       writeFileSync(file, lines.slice(-KEEP_LINES).join("\n"))
     }
-    appendFileSync(file, `${new Date().toISOString()} ${line}\n`)
+    const text = line.length > MAX_LINE ? `${line.slice(0, MAX_LINE)}… [truncated]` : line
+    appendFileSync(file, `${new Date().toISOString()} ${text}\n`)
   } catch {}
 }

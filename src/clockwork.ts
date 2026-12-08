@@ -1,7 +1,8 @@
-// `clockwork: on` — hands-off loop. Denies every permission ask, and after the
-// agent finishes a turn it asks the LLM endpoint to write a fresh proactive
-// message, then sends it so the agent keeps going. Only agents with
-// `clockwork: on` are affected.
+// `clockwork: on` — hands-off loop. After the agent finishes a turn it asks
+// the LLM endpoint to write a fresh proactive message, then sends it so the
+// agent keeps going. Permission asks are judged by auto mode, which clockwork
+// turns on. Only agents with `clockwork: on` are affected.
+import { realUserTexts } from "./context"
 import { log } from "./log"
 
 const FALLBACK =
@@ -10,9 +11,14 @@ const FALLBACK =
   "ambiguous, trust your feeling. Use all available tools to solve the task."
 
 const META =
-  "You are nudging an autonomous coding agent that just stopped. Write ONE " +
-  "short imperative sentence telling it what to do next to keep making " +
-  "progress. Do not greet, do not ask questions, do not repeat prior work. " +
+  "You are nudging an autonomous coding agent that just stopped.\n" +
+  "Write ONE short imperative sentence telling it what to do next to keep making progress.\n" +
+  "If it is waiting for something, tell it to run a sleep in the foreground shell and then check again.\n" +
+  "It may only keep waiting if what it waits for exists, is running, and is doing work — tell it to check that first.\n" +
+  "If not, tell it to stop waiting and move on and do something else.\n" +
+  "NEVER allow the agent to get stuck in a never-ending doom loop, for any reason.\n" +
+  "Find a creative way to get out of it. You have agentsview history (MCP tool) to look for examples.\n" +
+  "Do not greet, do not ask questions, do not repeat prior work.\n" +
   "Reply with that one sentence only."
 
 const PLAN_META =
@@ -22,12 +28,11 @@ const PLAN_META =
   "left. Do not greet, do not ask questions. Reply with that one sentence only."
 
 const JUDGE_META =
-  "Review the plan and the work done so far. Reply with ONE word: DONE, WAIT, " +
-  "or CONTINUE. Say DONE if every plan item is complete and the acting agent is " +
-  "asking to conclude. Say WAIT if the agent is waiting for a background job or " +
-  "long task to finish. Otherwise say CONTINUE."
-
-const WAIT_MS = 30_000
+  "Review the plan and the work done so far. Reply with ONE word: DONE or " +
+  "CONTINUE. Say DONE if every plan item is complete and the acting agent is " +
+  "asking to conclude. Waiting for the user to reply, run a command, or " +
+  "report a result is NOT a reason to stop; say CONTINUE and tell the agent " +
+  "to proceed on its own. Otherwise say CONTINUE."
 
 const WRAPUP = "Wrap up now: summarize what was done and stop."
 
@@ -36,24 +41,29 @@ const COMPLETED = "==================== CLOCKWORK: JOB COMPLETED ===============
 const nextTarget = () => 7 + Math.floor(Math.random() * 4) // 7, 8, 9 or 10
 
 export async function clockwork(ctx: any, { settings }: { settings: (agent: string) => Promise<{ keys: Record<string, string> }> }) {
-  const shared = ((globalThis as any).__agentPlusClockwork ??= { running: new Set<string>(), denied: new Set<string>(), stopped: new Set<string>(), wrapped: new Set<string>(), turns: new Map<string, number>(), targets: new Map<string, number>() })
-  const running = shared.running as Set<string> // a keep-going prompt is in flight
-  const denied = shared.denied as Set<string> // this turn had a denied ask
+  // Shared state lives on globalThis so it survives plugin reloads. A reload
+  // can leave an older shape behind, so each field is filled in if missing.
+  const shared = ((globalThis as any).__agentPlusClockwork ??= {})
+  shared.stopped ??= new Set<string>()
+  shared.wrapped ??= new Set<string>()
+  shared.turns ??= new Map<string, number>()
+  shared.targets ??= new Map<string, number>()
   const stopped = shared.stopped as Set<string> // the judge said the work is done
   const wrapped = shared.wrapped as Set<string> // already sent the wrap-up message
   const turns = shared.turns as Map<string, number> // turns since last plan check
   const targets = shared.targets as Map<string, number> // when the next plan check fires
+  shared.sent ??= new Set<string>() // texts we injected, so they don't count as user messages
+  const sent = shared.sent as Set<string>
 
-  // Deny every permission ask for clockwork agents.
-  await ctx.permission.hook("evaluate", async (event: any) => {
-    if (!event.agent) return
-    const { keys } = await settings(event.agent)
-    if (keys.clockwork !== "on") return
-    if (event.effect !== "ask") return
-    event.effect = "deny"
-    event.message = "Clockwork: permission denied. Pick a different approach."
-    denied.add(String(event.sessionID))
-    log(`clockwork: denied ask session=${event.sessionID} action=${event.action}`)
+  // A new real user message restarts the loop, even after "JOB COMPLETED".
+  // Our own injected nudges arrive as user messages too and must not count.
+  await ctx.session.hook("context", async (event: any) => {
+    const last = realUserTexts(event.messages).pop() ?? ""
+    if (sent.has(last)) return
+    const sessionID = String(event.sessionID)
+    if (stopped.delete(sessionID)) log(`clockwork: restarted by user message session=${sessionID}`)
+    wrapped.delete(sessionID)
+    turns.delete(sessionID)
   })
 
   // After each finished turn, ask the endpoint for a fresh nudge and send it.
@@ -65,38 +75,34 @@ export async function clockwork(ctx: any, { settings }: { settings: (agent: stri
       shared.lastEvent = event.id
       if (event.type !== "session.execution.succeeded") continue
       const sessionID: string | undefined = event.data?.sessionID
-      if (!sessionID || running.has(sessionID)) continue
+      if (!sessionID) continue
+      // Events are handled one at a time: a notice that arrives while we are
+      // busy simply waits in line and is handled next. Nothing is dropped.
       try {
         const session = await ctx.session.get({ sessionID })
         const { keys } = await settings(session.agent)
         if (keys.clockwork !== "on") continue
         if (stopped.has(sessionID)) continue
-        running.add(sessionID)
-        const wasDenied = denied.delete(sessionID)
 
-        // Judge: is the work finished, or waiting on a job? Read-only, nothing saved.
-        // Empty reply means no verdict, so retry once. WAIT means pause and re-judge.
-        let verdict: unknown
-        for (;;) {
+        // Judge: is the work finished? Read-only, nothing saved.
+        // Empty reply means no verdict, so retry once.
+        let verdict: unknown = (await ctx.session.generate({ sessionID, prompt: JUDGE_META })).text
+        if (!String(verdict).trim()) {
+          log(`clockwork: judge empty, retrying session=${sessionID}`)
           verdict = (await ctx.session.generate({ sessionID, prompt: JUDGE_META })).text
-          if (!String(verdict).trim()) {
-            log(`clockwork: judge empty, retrying session=${sessionID}`)
-            verdict = (await ctx.session.generate({ sessionID, prompt: JUDGE_META })).text
-          }
-          log(`clockwork: judge session=${sessionID} reply=${String(verdict).trim()}`)
-          if (!/\bWAIT\b/i.test(String(verdict))) break
-          log(`clockwork: waiting session=${sessionID} ${WAIT_MS}ms`)
-          await new Promise((r) => setTimeout(r, WAIT_MS))
         }
+        log(`clockwork: judge session=${sessionID} reply=${String(verdict).trim()}`)
         if (/\bDONE\b/i.test(String(verdict))) {
           if (!wrapped.has(sessionID)) {
             wrapped.add(sessionID)
             log(`clockwork: wrap-up session=${sessionID}`)
+            sent.add(WRAPUP)
             await ctx.session.prompt({ sessionID, text: WRAPUP, delivery: "steer" })
             continue
           }
           stopped.add(sessionID)
           log(`clockwork: finished session=${sessionID} verdict=${String(verdict).trim()}`)
+          sent.add(COMPLETED)
           await ctx.session.prompt({ sessionID, text: COMPLETED, delivery: "steer" })
           continue
         }
@@ -110,13 +116,11 @@ export async function clockwork(ctx: any, { settings }: { settings: (agent: stri
         const { text: next } = await ctx.session.generate({ sessionID, prompt: checkPlan ? PLAN_META : META })
         const text = String(next).trim() || FALLBACK
 
-        const final = wasDenied ? `Request is rejected. ${text}` : text
-        log(`clockwork: continuing session=${sessionID} denied=${wasDenied} text=${final}`)
-        await ctx.session.prompt({ sessionID, text: final, delivery: "steer" })
+        log(`clockwork: continuing session=${sessionID} text=${text}`)
+        sent.add(text)
+        await ctx.session.prompt({ sessionID, text, delivery: "steer" })
       } catch (error) {
         log(`clockwork: prompt failed session=${sessionID} error=${String(error)}`)
-      } finally {
-        running.delete(sessionID)
       }
     }
   })().catch((error) => log(`clockwork: listener died error=${String(error)}`))

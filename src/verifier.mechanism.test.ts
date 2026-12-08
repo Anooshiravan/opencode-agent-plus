@@ -1,17 +1,18 @@
 import { expect, test, beforeEach } from "bun:test"
-import { verifier, fibWindow } from "./verifier"
+import { verifier } from "./verifier"
 
 // --- helpers ---
 
 function makeEvents(sessionID: string, count: number) {
   const events: any[] = []
   for (let i = 0; i < count; i++) {
+    events.push({ id: `evt-${i}-in`, type: "session.inbox.enqueued", data: { sessionID, item: { payload: { text: `user msg ${i}` } } } })
     events.push({ id: `evt-${i}`, type: "session.execution.succeeded", data: { sessionID } })
   }
   return events
 }
 
-function makeCtx(events: any[], judgeResponses: string[], maxNags?: string) {
+function makeCtx(events: any[], judgeResponses: string[], every?: string) {
   let eventIdx = 0
   let generateIdx = 0
   const prompts: { sessionID: string; text: string }[] = []
@@ -44,7 +45,7 @@ function makeCtx(events: any[], judgeResponses: string[], maxNags?: string) {
   }
 
   const keys: Record<string, string> = { verifier: "on" }
-  if (maxNags) keys.verifier_max_nags = maxNags
+  if (every) keys.verifier_every = every
   const settings = async (_agent: string) => ({ keys })
 
   return { ctx, settings, prompts, generateCalls, done }
@@ -62,131 +63,47 @@ beforeEach(() => {
   delete (globalThis as any).__agentPlusVerifier
 })
 
-// --- Fibonacci mode tests ---
+// --- verifier_every skip tests ---
 
-test("fib: judge runs on first turn", async () => {
-  const sid = "ses_f1"
-  const events = makeEvents(sid, 1)
-  const { ctx, settings, generateCalls, done } = makeCtx(events, ["OK"], "fib")
-  await runVerifier(ctx, settings, done)
-  expect(generateCalls.length).toBe(1)
-})
-
-test("fib: judge skipped when window already flagged", async () => {
-  const sid = "ses_f2"
-  // turns 3,4 are both window 2 [3,5)
-  const events = makeEvents(sid, 4)
-  const { ctx, settings, generateCalls, prompts, done } = makeCtx(events, [
-    "too verbose",  // turn 1 (w0) → flag, w0 flagged
-    "OK",           // turn 2 (w1) → ok
-    "too verbose",  // turn 3 (w2) → flag, w2 flagged
-    "too verbose",  // turn 4 (w2) → SKIPPED
-  ], "fib")
+test("every=1 (default) judges every turn", async () => {
+  const sid = "ses_e1"
+  const events = makeEvents(sid, 3)
+  const { ctx, settings, generateCalls, done } = makeCtx(events, ["OK", "OK", "OK"])
   await runVerifier(ctx, settings, done)
   expect(generateCalls.length).toBe(3)
-  expect(prompts.length).toBe(2)
 })
 
-test("fib: judge runs again in next window after flag", async () => {
-  const sid = "ses_f3"
-  const events = makeEvents(sid, 2)
-  const { ctx, settings, generateCalls, done } = makeCtx(events, [
-    "too verbose",  // turn 1 (w0) → flag
-    "OK",           // turn 2 (w1) → judge runs (new window)
-  ], "fib")
-  await runVerifier(ctx, settings, done)
-  expect(generateCalls.length).toBe(2)
-})
-
-test("fib: all turns in same window after flag are skipped", async () => {
-  const sid = "ses_f4"
-  const events = makeEvents(sid, 7)
-  const { ctx, settings, generateCalls, prompts, done } = makeCtx(events, [
-    "OK",           // turn 1 (w0)
-    "OK",           // turn 2 (w1)
-    "OK",           // turn 3 (w2)
-    "OK",           // turn 4 (w2)
-    "too verbose",  // turn 5 (w3) → flag w3
-    "too verbose",  // turn 6 (w3) → skipped
-    "too verbose",  // turn 7 (w3) → skipped
-  ], "fib")
-  await runVerifier(ctx, settings, done)
-  expect(generateCalls.length).toBe(5)
-  expect(prompts.length).toBe(1)
-})
-
-test("fib: fibWindow consistency with mechanism", async () => {
-  const sid = "ses_f5"
-  const events = makeEvents(sid, 8)
-  const { ctx, settings, generateCalls, done } = makeCtx(events, [
-    "OK",           // turn 1 (w0)
-    "OK",           // turn 2 (w1)
-    "OK",           // turn 3 (w2)
-    "OK",           // turn 4 (w2)
-    "bad",          // turn 5 (w3) → flag
-    "bad",          // turn 6 (w3) → skip
-    "bad",          // turn 7 (w3) → skip
-    "OK",           // turn 8 (w4) → runs
-  ], "fib")
-  await runVerifier(ctx, settings, done)
-  expect(generateCalls.length).toBe(6)
-  expect(fibWindow(5)).toBe(fibWindow(6))
-  expect(fibWindow(6)).toBe(fibWindow(7))
-  expect(fibWindow(7)).not.toBe(fibWindow(8))
-})
-
-// --- Simple nag cap tests ---
-
-test("nag: judge runs when under max_nag", async () => {
-  const sid = "ses_n1"
-  const events = makeEvents(sid, 2)
-  const { ctx, settings, generateCalls, prompts, done } = makeCtx(events, [
-    "too verbose",  // nag 1 → send
-    "too verbose",  // nag 2 → send
-  ], "2")
-  await runVerifier(ctx, settings, done)
-  expect(generateCalls.length).toBe(2)
-  expect(prompts.length).toBe(2)
-})
-
-test("nag: judge skipped when max_nag reached", async () => {
-  const sid = "ses_n2"
-  const events = makeEvents(sid, 3)
-  const { ctx, settings, generateCalls, prompts, done } = makeCtx(events, [
-    "too verbose",  // nag 1 → send
-    "too verbose",  // nag 2 → send
-    "too verbose",  // nag 3 → SKIPPED (max_nag=2)
-  ], "2")
-  await runVerifier(ctx, settings, done)
-  expect(generateCalls.length).toBe(2)
-  expect(prompts.length).toBe(2)
-})
-
-test("nag: max_nag=1 allows only one nudge", async () => {
-  const sid = "ses_n3"
-  const events = makeEvents(sid, 3)
-  const { ctx, settings, generateCalls, prompts, done } = makeCtx(events, [
-    "too verbose",  // nag 1 → send
-    "too verbose",  // SKIPPED
-    "too verbose",  // SKIPPED
-  ], "1")
-  await runVerifier(ctx, settings, done)
-  expect(generateCalls.length).toBe(1)
-  expect(prompts.length).toBe(1)
-})
-
-test("nag: OK verdicts do not count toward max_nag", async () => {
-  const sid = "ses_n4"
+test("every=2 judges only every 2nd turn", async () => {
+  const sid = "ses_e2"
   const events = makeEvents(sid, 4)
   const { ctx, settings, generateCalls, prompts, done } = makeCtx(events, [
-    "OK",           // ok, no nag
-    "OK",           // ok, no nag
-    "too verbose",  // nag 1 → send
-    "too verbose",  // SKIPPED (max_nag=1)
-  ], "1")
+    "too verbose",  // turn 1 → judge, flag
+    "too verbose",  // turn 3 → judge, flag
+  ], "2")
   await runVerifier(ctx, settings, done)
-  expect(generateCalls.length).toBe(3)
-  expect(prompts.length).toBe(1)
+  expect(generateCalls.length).toBe(2) // turns 2,4 skipped
+  expect(prompts.length).toBe(2)
+})
+
+test("every=3 judges only every 3rd turn", async () => {
+  const sid = "ses_e3"
+  const events = makeEvents(sid, 6)
+  const { ctx, settings, generateCalls, prompts, done } = makeCtx(events, [
+    "too verbose",  // turn 1 → judge, flag
+    "too verbose",  // turn 4 → judge, flag
+  ], "3")
+  await runVerifier(ctx, settings, done)
+  expect(generateCalls.length).toBe(2) // turns 2,3,5,6 skipped
+  expect(prompts.length).toBe(2)
+})
+
+test("OK verdict sends no correction", async () => {
+  const sid = "ses_ok"
+  const events = makeEvents(sid, 2)
+  const { ctx, settings, generateCalls, prompts, done } = makeCtx(events, ["OK", "OK"], "1")
+  await runVerifier(ctx, settings, done)
+  expect(generateCalls.length).toBe(2)
+  expect(prompts.length).toBe(0)
 })
 
 // --- Shared tests ---
@@ -194,7 +111,7 @@ test("nag: OK verdicts do not count toward max_nag", async () => {
 test("verifier off skips everything", async () => {
   const sid = "ses_off"
   const events = makeEvents(sid, 3)
-  const { ctx, generateCalls, done } = makeCtx(events, ["too verbose", "too verbose", "too verbose"], "fib")
+  const { ctx, generateCalls, done } = makeCtx(events, ["too verbose", "too verbose", "too verbose"], "1")
   const settings = async () => ({ keys: { verifier: "off" } })
   await runVerifier(ctx, settings, done)
   expect(generateCalls.length).toBe(0)

@@ -1,4 +1,4 @@
-// `misplaced_tag_filter: on` — the server already splits the reply into
+// `tag_filter: on` — the server already splits the reply into
 // `reasoning_content` (thinking) and `content` (message). Any tag sign that
 // still shows up inside those fields is misplaced, so we swap it for a safe
 // look-alike. Tool calls are left alone. When the message part was changed, a
@@ -94,7 +94,7 @@ export function filterResponse(response: Response): Response {
       if (messageChanged) {
         const note = `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: NOTE } }] })}\n\n`
         controller.enqueue(encoder.encode(note))
-        log("misplaced_tag_filter: note appended")
+        log("tag_filter: note appended")
       }
     },
   })
@@ -106,11 +106,11 @@ export function filterResponse(response: Response): Response {
   })
 }
 
-export function misplacedTagFilter(ctx: any, options: TagFilterOptions) {
+export function tagFilter(ctx: any, options: TagFilterOptions) {
   return ctx.session.hook("http.response", async (event: any) => {
     const { keys } = await options.settings(event.agent)
-    if (keys.misplaced_tag_filter !== "on") return
-    log(`misplaced_tag_filter: http.response fired session=${event.sessionID} agent=${event.agent}`)
+    if (keys.tag_filter !== "on") return
+    log(`tag_filter: http.response fired session=${event.sessionID} agent=${event.agent}`)
     event.response = filterResponse(event.response)
   })
 }

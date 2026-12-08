@@ -18,28 +18,23 @@ function sidebarLines(keys: Record<string, string>) {
     const reminderLabel = !reminder ? "off" : (keys.reminder?.trim().split(/\s+/).length ?? 0) <= 3 ? keys.reminder!.trim() : "user-defined"
     lines.push(`reminder: ${reminderLabel}`)
   }
-  if ("safe_commands" in keys) lines.push(`safe_commands: ${keys.safe_commands === "off" ? "off" : "on"}`)
-  if ("verifier" in keys) lines.push(`verifier: ${onOff(keys.verifier)}`)
-  if ("verifier_max_nags" in keys) lines.push(`verifier_max_nags: ${keys.verifier_max_nags || "default"}`)
-  if ("pondering" in keys) lines.push(`pondering: ${onOff(keys.pondering)}`)
+  if ("automode" in keys) lines.push(`automode: ${onOff(keys.automode)}`)
   if ("clockwork" in keys) lines.push(`clockwork: ${onOff(keys.clockwork)}`)
-  if ("tools_override" in keys) lines.push(`tools_override: ${keys.tools_override ? "on" : "off"}`)
-  if ("on_error_command" in keys)
-    lines.push(
-      `on_error_command: ${keys.on_error_command ? keys.on_error_command.split("\n")[0].trim() + (keys.on_error_command.includes("\n") ? " …" : "") : "off"}`,
-    )
-  if ("manual_green_light" in keys) lines.push(`manual_green_light: ${onOff(keys.manual_green_light)}`)
-  if ("auto_green_light" in keys) lines.push(`auto_green_light: ${onOff(keys.auto_green_light)}`)
-  if ("max_word_repeat" in keys) lines.push(`max_word_repeat: ${onOff(keys.max_word_repeat)}`)
-  if ("max_tool_repeat" in keys) lines.push(`max_tool_repeat: ${keys.max_tool_repeat || "off"}`)
-  if ("misplaced_tag_filter" in keys) lines.push(`misplaced_tag_filter: ${onOff(keys.misplaced_tag_filter)}`)
+  if ("verifier" in keys) lines.push(`verifier: ${onOff(keys.verifier)}`)
+  if ("verifier_every" in keys) lines.push(`verifier_every: ${keys.verifier_every || "1"}`)
+  if ("pondering" in keys) lines.push(`pondering: ${onOff(keys.pondering)}`)
+  if ("shrink_tools" in keys) lines.push(`shrink_tools: ${onOff(keys.shrink_tools)}`)
+  if ("greenlight" in keys) lines.push(`greenlight: ${onOff(keys.greenlight)}`)
+  if ("max_tool_repeat" in keys) lines.push(`max_tool_repeat: ${keys.max_tool_repeat}`)
+  if ("tag_filter" in keys) lines.push(`tag_filter: ${onOff(keys.tag_filter)}`)
   if ("reasoning_effort" in keys && "value" in requestValue("reasoning_effort", keys.reasoning_effort))
     lines.push(`reasoning_effort: ${keys.reasoning_effort}`)
   for (const k of BODY) {
     if (k === "reasoning_effort" || !(k in keys)) continue
+    const label = k === "thinking_token_budget" ? "thinking_budget" : k
     const result = requestValue(k, keys[k])
-    if ("value" in result) lines.push(`${k}: ${keys[k]}`)
-    else lines.push(`${k}: ${keys[k]} (ERR: out of range!)`)
+    if ("value" in result) lines.push(`${label}: ${keys[k]}`)
+    else lines.push(`${label}: ${keys[k]} (ERR: out of range!)`)
   }
   if (keys.enable_thinking === "true" || keys.enable_thinking === "false")
     lines.push(`thinking: ${keys.enable_thinking === "true" ? "on" : "off"}`)
@@ -48,22 +43,19 @@ function sidebarLines(keys: Record<string, string>) {
 
 // The /agent-plus menu rows: toggles flip with space or enter; text rows open a prompt;
 // reminder opens a name / edit / off picker.
-const ROWS: { key: string; kind: "toggle" | "text" | "reminder" | "choice"; on?: string; off?: string; values?: string[]; labels?: Record<string, string>; offLabel?: string; defaultLabel?: string }[] = [
+const ROWS: { key: string; kind: "toggle" | "text" | "reminder" | "choice"; title?: string; on?: string; off?: string; values?: string[]; labels?: Record<string, string>; offLabel?: string; defaultLabel?: string }[] = [
   { key: "reminder", kind: "reminder", defaultLabel: "off" },
-  { key: "safe_commands", kind: "toggle", on: "allow", off: "off", defaultLabel: "allow" },
-  { key: "verifier", kind: "toggle", defaultLabel: "off" },
-  { key: "verifier_max_nags", kind: "choice", values: ["1", "2", "3", "4", "Fibonacci"], labels: { Fibonacci: "Fibonacci Window (one nag per window)" }, offLabel: "default (1)" },
-  { key: "pondering", kind: "toggle", defaultLabel: "off" },
+  { key: "automode", kind: "toggle", defaultLabel: "off" },
   { key: "clockwork", kind: "toggle", defaultLabel: "off" },
-  { key: "tools_override", kind: "text", defaultLabel: "off" },
-  { key: "on_error_command", kind: "text", defaultLabel: "off" },
-  { key: "manual_green_light", kind: "toggle", defaultLabel: "off" },
-  { key: "manual_green_light_words", kind: "text", defaultLabel: "built-in list" },
-  { key: "auto_green_light", kind: "toggle", defaultLabel: "off" },
-  { key: "max_word_repeat", kind: "toggle", defaultLabel: "off" },
-  { key: "max_tool_repeat", kind: "choice", values: ["1", "2", "3", "5", "8", "13", "21"], offLabel: "default (no limit)" },
-  { key: "misplaced_tag_filter", kind: "toggle", defaultLabel: "off" },
+  { key: "verifier", kind: "toggle", defaultLabel: "off" },
+  { key: "verifier_every", kind: "text", defaultLabel: "1" },
+  { key: "pondering", kind: "toggle", defaultLabel: "off" },
+  { key: "shrink_tools", kind: "toggle", defaultLabel: "off" },
+  { key: "greenlight", kind: "toggle", defaultLabel: "off" },
+  { key: "greenlight_words", kind: "text", defaultLabel: "built-in list" },
+  { key: "tag_filter", kind: "toggle", defaultLabel: "off" },
   { key: "reasoning_effort", kind: "choice", values: ["low", "medium", "high", "xhigh"], offLabel: "default (model)" },
+  { key: "thinking_token_budget", kind: "text", title: "thinking_budget", defaultLabel: "off" },
   { key: "temperature", kind: "choice", values: ["0", "0.2", "0.4", "0.6", "0.7", "0.8", "0.9", "1"], offLabel: "default (model)" },
   { key: "show_settings_on_sidebar", kind: "toggle", defaultLabel: "on" },
 ]
@@ -165,7 +157,7 @@ export default {
           const t = last.tokens
           const total = t.input + t.cache.read
           const pct = total > 0 ? ((t.cache.read / total) * 100).toFixed(1) : "0.0"
-          return `cache: ${pct}% (cached: ${t.cache.read} token · new: ${t.input} token)`
+          return `cache: ${pct}%`
         })
         const shown = createMemo(() => {
           const base = lines()
@@ -186,23 +178,56 @@ export default {
             out.push("", "Predictions:", ...st.predictions.map((p: string, i: number) => `${i + 1}- ${p}`))
           return out
         })
+        const [open, setOpen] = createSignal(true)
         return (
           <Show when={shown().length}>
             <box>
-              <text fg={theme.text.base}>
-                <b>Agent-plus</b>
-              </text>
+              <box flexDirection="row" gap={1} onMouseDown={() => setOpen((o) => !o)}>
+                <text fg={theme.text.base}>{open() ? "▼" : "▶"}</text>
+                <text fg={theme.text.base}>
+                  <b>Agent-plus</b>
+                </text>
+              </box>
+              <Show when={open()}>
               <For each={shown()}>
-                {(line) =>
-                  line === "Pondering:" || line === "Predictions:" ? (
-                    <text fg={theme.text.base}>
-                      <b>{line}</b>
-                    </text>
-                  ) : (
-                    <text fg={theme.text.muted}>{line}</text>
+                {(line) => {
+                  if (line === "Pondering:" || line === "Predictions:")
+                    return (
+                      <text fg={theme.text.base}>
+                        <b>{line}</b>
+                      </text>
+                    )
+                  if (!line.includes(": ")) return <text fg={theme.text.muted}>{line}</text>
+                  const at = line.indexOf(": ")
+                  const key = line.slice(0, at)
+                  const value = line.slice(at + 2)
+                  const on = key !== "cache" && value !== "off" && !value.startsWith("off")
+                  const err = value.includes("ERR")
+                  return (
+                    <box flexDirection="row" gap={1} minWidth={0}>
+                      <text
+                        flexShrink={0}
+                        style={{ fg: on ? theme.text.feedback.success.base : err ? theme.text.feedback.error.base : theme.text.muted }}
+                      >
+                        {key === "cache" ? "○" : "•"}
+                      </text>
+                      <text fg={theme.text.base} wrapMode="none" truncate flexShrink={0}>
+                        <b>{key}</b>
+                      </text>
+                      <text
+                        fg={err ? theme.text.feedback.error.base : theme.text.muted}
+                        wrapMode="none"
+                        flexGrow={1}
+                        flexShrink={1}
+                        minWidth={0}
+                      >
+                        {value}
+                      </text>
+                    </box>
                   )
-                }
+                }}
               </For>
+              </Show>
             </box>
           </Show>
         )
@@ -241,7 +266,7 @@ export default {
           title: `agent-plus · ${agent}`,
           current: focusKey,
           options: ROWS.map((row) => ({
-            title: row.key,
+            title: row.title ?? row.key,
             value: row.key,
             footer: keys[row.key] ? keys[row.key].split("\n")[0].slice(0, 40) : "default",
           })),
@@ -339,8 +364,10 @@ export default {
           else await writeAgentSetting(directory, agent, row.key, choice)
           continue
         }
+        // thinking_budget: probe the server first, so it records which request names it accepts.
+        if (row.key === "thinking_token_budget") await probeReasoningEffort(agent)
         const textChoice = await ctx.ui.dialog.select({
-          title: row.key,
+          title: row.title ?? row.key,
           options: [
             { title: `default (${row.defaultLabel})`, value: "\u0000default", footer: !keys[row.key] ? "current" : "" },
             { title: "edit…", value: "\u0000edit", footer: keys[row.key] ? "current" : "" },
@@ -348,7 +375,7 @@ export default {
         })
         if (textChoice === "\u0000default") await removeAgentSetting(directory, agent, row.key)
         else if (textChoice === "\u0000edit") {
-          const typed = await ctx.ui.dialog.prompt({ title: row.key, value: keys[row.key] ?? "" })
+          const typed = await ctx.ui.dialog.prompt({ title: row.title ?? row.key, value: keys[row.key] ?? "" })
           if (typed === undefined) continue
           if (typed.trim()) await writeAgentSetting(directory, agent, row.key, typed.trim())
           else await removeAgentSetting(directory, agent, row.key)
