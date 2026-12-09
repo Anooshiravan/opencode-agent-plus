@@ -65,9 +65,17 @@ test("automode: unsafe ask is judged and allowed", async () => {
   expect(ctx.generated.length).toBe(1)
 })
 
-test("automode: judge block denies and injects a correction", async () => {
+test("automode: judge block escalates to the user outside clockwork", async () => {
   const ctx = mockCtx({ verdict: '{"allow": false, "reason": "I never asked for that."}' })
   await autoMode(ctx as any, { settings: settings({ automode: "on" }), judge: ctx.judge })
+  const e = ask(`s${n++}`, "rm x")
+  await ctx.permissionHandlers.evaluate(e)
+  expect(e.effect).toBe("ask")
+})
+
+test("automode: clockwork judge block denies and injects a correction", async () => {
+  const ctx = mockCtx({ verdict: '{"allow": false, "reason": "I never asked for that."}' })
+  await autoMode(ctx as any, { settings: settings({ clockwork: "on" }), judge: ctx.judge })
   const e = ask(`s${n++}`, "rm x")
   await ctx.permissionHandlers.evaluate(e)
   expect(e.effect).toBe("deny")

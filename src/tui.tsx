@@ -57,7 +57,7 @@ const ROWS: { key: string; kind: "toggle" | "text" | "reminder" | "choice"; titl
   { key: "reasoning_effort", kind: "choice", values: ["low", "medium", "high", "xhigh"], offLabel: "default (model)" },
   { key: "thinking_token_budget", kind: "text", title: "thinking_budget", defaultLabel: "off" },
   { key: "temperature", kind: "choice", values: ["0", "0.2", "0.4", "0.6", "0.7", "0.8", "0.9", "1"], offLabel: "default (model)" },
-  { key: "show_settings_on_sidebar", kind: "toggle", defaultLabel: "on" },
+  { key: "setting_panel", kind: "toggle", defaultLabel: "on" },
 ]
 
 export default {
@@ -104,6 +104,15 @@ export default {
       } catch {}
     }
     watchFile(verifierFile, { interval: 300 }, readVerifier)
+    // Live judge answer written by the server plugin: { sessionID: text }
+    const judgeFile = path.join(folder, "automode.status")
+    const [judgeText, setJudgeText] = createSignal<Record<string, { text: string; at: string }>>({})
+    const readJudge = () => {
+      try {
+        setJudgeText(JSON.parse(readFileSync(judgeFile, "utf8")))
+      } catch {}
+    }
+    watchFile(judgeFile, { interval: 300 }, readJudge)
     // reasoning_effort format probe: the TUI writes probe.request, the server plugin answers in probe.status.
     const probeRequestFile = path.join(folder, "probe.request")
     const probeStatusFile = path.join(folder, "probe.status")
@@ -146,7 +155,7 @@ export default {
           () => agent() && { agent: agent()!, version: agentsVersion() },
           async ({ agent }) => {
             const keys = frontmatter((await agentFile(directory, agent)).text)
-            return keys.show_settings_on_sidebar === "off" ? null : sidebarLines(keys)
+            return keys.setting_panel === "off" ? null : sidebarLines(keys)
           },
         )
         // Live line: spinner while pondering, "on (idle)" when enabled and done, "off" when disabled.
@@ -162,7 +171,8 @@ export default {
         const shown = createMemo(() => {
           const base = lines()
           if (!base) return []
-          const ls = [...base, cacheLine()]
+          const je = judgeText()[props.sessionID]
+          const ls = [...base, cacheLine(), `echo: ${je ? `${je.at}\n${je.text}` : ""}`]
           const sv = verifierStatus()[props.sessionID]
           if (sv) {
             const idx = ls.findIndex((l) => l === "verifier: on")
@@ -202,8 +212,33 @@ export default {
                   const at = line.indexOf(": ")
                   const key = line.slice(0, at)
                   const value = line.slice(at + 2)
-                  const on = key !== "cache" && value !== "off" && !value.startsWith("off")
+                  const on = key !== "cache" && key !== "message" && value !== "off" && !value.startsWith("off")
                   const err = value.includes("ERR")
+                  if (key === "echo") {
+                    const [first, ...rest] = value.split("\n")
+                    return (
+                      <box flexDirection="column" minWidth={0}>
+                        <box flexDirection="row" gap={1}>
+                          <text flexShrink={0} style={{ fg: theme.text.muted }}>
+                            ○
+                          </text>
+                          <text fg={theme.text.base} wrapMode="none" truncate flexShrink={0} selectable={false}>
+                            <b>{key}:</b>
+                          </text>
+                        </box>
+                        <box paddingLeft={2} flexDirection="column">
+                          <Show when={first}>
+                            <text fg={theme.text.muted} wrapMode="none" truncate>
+                              [{first}]
+                            </text>
+                          </Show>
+                          <text fg={theme.text.muted} wrapMode="word" flexGrow={1} minWidth={0}>
+                            {rest.join("\n")}
+                          </text>
+                        </box>
+                      </box>
+                    )
+                  }
                   return (
                     <box flexDirection="row" gap={1} minWidth={0}>
                       <text

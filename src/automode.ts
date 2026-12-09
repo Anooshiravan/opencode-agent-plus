@@ -4,10 +4,13 @@
 // pending call — never the agent's replies.
 // opencode.json allow and deny rules are final and never reach the judge.
 // ALLOW -> the tool runs; the main model never sees the check.
-// DENY -> the call is blocked with the judge's reason; the model tries a safer way.
+// DENY -> in clockwork mode the call is blocked with the judge's reason; otherwise
+// the user gets the normal prompt.
 // Circuit breaker: 3 blocks in a row -> stop judging, the user gets the prompt.
 import { isSafeToolCall } from "./safetoolcall"
-import { log } from "./log"
+import { folder, log } from "./log"
+import { readFileSync, writeFileSync } from "node:fs"
+import path from "node:path"
 
 export interface AutoModeOptions {
   /** Reads the agent's frontmatter keys. */
@@ -109,6 +112,19 @@ export async function autoMode(ctx: any, options: AutoModeOptions) {
         ).trim()
       }
       log(`automode: judge result session=${sessionID} text=${JSON.stringify(String(answer).slice(0, 200))}`)
+      // Live echo line: the TUI sidebar shows the last judge answer per session.
+      try {
+        const file = path.join(folder, "automode.status")
+        const all: Record<string, { text: string; at: string }> = {}
+        try {
+          Object.assign(all, JSON.parse(readFileSync(file, "utf8")))
+        } catch {}
+        const text = String(answer).trim()
+        if (text) all[sessionID] = { text: text.slice(0, 300), at: new Date().toTimeString().slice(0, 8) }
+        writeFileSync(file, JSON.stringify(all))
+      } catch (e) {
+        log(`automode: status write failed error=${String(e)}`)
+      }
       let verdict: { allow?: boolean; reason?: string } | undefined
       try {
         verdict = JSON.parse(String(answer).replace(/^```json?\s*|\s*```$/g, "").trim())
@@ -125,6 +141,11 @@ export async function autoMode(ctx: any, options: AutoModeOptions) {
       if (allowed) {
         blocks.delete(sessionID)
         event.effect = "allow" // run it; no prompt to the user
+        return
+      }
+      // Outside clockwork mode, a deny just escalates to the user (leave it as "ask").
+      if (keys.clockwork !== "on") {
+        log(`automode: escalating to user session=${sessionID}`)
         return
       }
       event.effect = "deny"

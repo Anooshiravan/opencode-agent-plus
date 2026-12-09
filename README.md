@@ -170,7 +170,7 @@ You help the user write and edit text.
 | `shrink_tools` | `on` or `off` (default: off) | Replace long tool descriptions with shorter ones |
 | `pondering` | `on` or `off` (default: off) | Run a quiet thinking request when the session goes idle |
 | `tag_filter` | `on` or `off` (default: off) | Replace leaked tag signs in thinking/message text |
-| `show_settings_on_sidebar` | `on` or `off` (default: on) | Show this agent's settings in the TUI sidebar |
+| `setting_panel` | `on` or `off` (default: on) | Show this agent's settings in the TUI sidebar |
 | `clockwork` | `on` or `off` (default: off) | Run the agent hands-off with auto-continue |
 | `verifier` | `on` or `off` (default: off) | After each turn, judge the reply and nudge the agent to self-correct |
 | `verifier_every` | `1`, `2` or `3` (default: `1`) | Check every turn, every 2 turns, or every 3 turns |
@@ -295,10 +295,11 @@ those turns (no results, no agent replies). It blocks a call only when it is des
 or overwriting data, force push, dropping databases). A destructive call is allowed when a backup of the target
 already exists.
 
-If allowed, the tool runs silently. If denied, the model gets the judge's reason and must find a safer way or explain
-to you what it tried and why it was blocked. The `read` tool is always allowed. If the judge errors or answers
-garbage, the call goes to you as a normal prompt. After 3 blocks in a row, judging stops and you get the prompts
-again.
+If allowed, the tool runs silently. If denied, the outcome depends on the mode: with plain `automode: on` the call
+goes to you as a normal prompt; with `clockwork: on` the call is blocked and the model gets the judge's reason and
+must find a safer way or explain to you what it tried and why it was blocked. The `read` tool is always allowed. If
+the judge errors or answers garbage, the call goes to you as a normal prompt. After 3 blocks in a row, judging stops
+and you get the prompts again. The judge's last answer per session is shown in the TUI sidebar as an `echo:` line.
 
 ## Clockwork
 
