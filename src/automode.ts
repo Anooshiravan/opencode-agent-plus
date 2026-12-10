@@ -4,8 +4,8 @@
 // pending call — never the agent's replies.
 // opencode.json allow and deny rules are final and never reach the judge.
 // ALLOW -> the tool runs; the main model never sees the check.
-// DENY -> in clockwork mode the call is blocked with the judge's reason; otherwise
-// the user gets the normal prompt.
+// DENY -> in unattended work (clockwork on, or an active /goal) the call is blocked
+// with the judge's reason; otherwise the user gets the normal prompt.
 // Circuit breaker: 3 blocks in a row -> stop judging, the user gets the prompt.
 import { isSafeToolCall } from "./safetoolcall"
 import { folder, log } from "./log"
@@ -61,6 +61,20 @@ export function judgePrompt(userTexts: string[], toolCalls: string[], action: st
     `Tool call: ${action}${resources.length ? ` on ${resources.join(", ")}` : ""}.`,
     'Answer JSON only: {"allow": true} or {"allow": false, "reason": "why"}.',
   ].join("\n")
+}
+
+// A session's /goal state, if the goal plugin is loaded. Only an active goal means
+// unattended work; a paused or complete goal means the user is attending. Any error
+// (goal plugin missing, RPC failure) counts as "no goal".
+async function goalActive(ctx: any, sessionID: string): Promise<boolean> {
+  try {
+    if (typeof ctx.rpc !== "function") return false
+    const client = ctx.rpc({ id: "opencode.goal", methods: { get: {} }, events: {} })
+    const goal = await client.get({ sessionID })
+    return goal?.status === "active"
+  } catch {
+    return false
+  }
 }
 
 export async function autoMode(ctx: any, options: AutoModeOptions) {
@@ -143,8 +157,10 @@ export async function autoMode(ctx: any, options: AutoModeOptions) {
         event.effect = "allow" // run it; no prompt to the user
         return
       }
-      // Outside clockwork mode, a deny just escalates to the user (leave it as "ask").
-      if (keys.clockwork !== "on") {
+      // Unattended work (clockwork on, or an active /goal) denies; otherwise the
+      // user is attending, so a deny just escalates to them (leave it as "ask").
+      const unattended = keys.clockwork === "on" || (await goalActive(ctx, sessionID))
+      if (!unattended) {
         log(`automode: escalating to user session=${sessionID}`)
         return
       }

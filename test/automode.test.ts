@@ -4,7 +4,7 @@ import { autoMode } from "../src/automode"
 const settings = (keys: Record<string, string>) => async () => ({ keys })
 
 // Mock ctx for auto mode: records judge calls and injected prompts.
-function mockCtx(opts: { verdict?: string; fail?: boolean } = {}) {
+function mockCtx(opts: { verdict?: string; fail?: boolean; goal?: any; goalThrows?: boolean } = {}) {
   const sessionHandlers: Record<string, any> = {}
   const permissionHandlers: Record<string, any> = {}
   const generated: string[] = []
@@ -25,6 +25,12 @@ function mockCtx(opts: { verdict?: string; fail?: boolean } = {}) {
       prompt: async (a: any) => void prompts.push(a),
     },
     permission: { hook: async (name: string, fn: any) => void (permissionHandlers[name] = fn) },
+    rpc: (_def: any) => ({
+      get: async (_input: any) => {
+        if (opts.goalThrows) throw new Error("goal plugin not loaded")
+        return opts.goal ?? null
+      },
+    }),
   }
 }
 
@@ -106,4 +112,30 @@ test("automode: clockwork on turns it on without the key", async () => {
   await ctx.permissionHandlers.evaluate(e)
   expect(ctx.generated.length).toBe(1)
   expect(e.effect).toBe("allow") // judged AND let through, no prompt
+})
+
+test("automode: active goal denies without clockwork", async () => {
+  const ctx = mockCtx({ verdict: '{"allow": false, "reason": "destructive"}', goal: { status: "active" } })
+  await autoMode(ctx as any, { settings: settings({ automode: "on" }), judge: ctx.judge })
+  const e = ask(`s${n++}`, "rm x")
+  await ctx.permissionHandlers.evaluate(e)
+  expect(e.effect).toBe("deny")
+  expect(typeof e.message).toBe("string")
+  expect(e.message.length).toBeGreaterThan(0)
+})
+
+test("automode: paused goal asks like no goal", async () => {
+  const ctx = mockCtx({ verdict: '{"allow": false, "reason": "destructive"}', goal: { status: "paused" } })
+  await autoMode(ctx as any, { settings: settings({ automode: "on" }), judge: ctx.judge })
+  const e = ask(`s${n++}`, "rm x")
+  await ctx.permissionHandlers.evaluate(e)
+  expect(e.effect).toBe("ask")
+})
+
+test("automode: goal plugin missing asks", async () => {
+  const ctx = mockCtx({ verdict: '{"allow": false, "reason": "destructive"}', goalThrows: true })
+  await autoMode(ctx as any, { settings: settings({ automode: "on" }), judge: ctx.judge })
+  const e = ask(`s${n++}`, "rm x")
+  await ctx.permissionHandlers.evaluate(e)
+  expect(e.effect).toBe("ask")
 })

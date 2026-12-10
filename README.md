@@ -160,7 +160,7 @@ You help the user write and edit text.
 | `max_tool_repeat` | whole number | Max times the same tool call may repeat in a row |
 | `greenlight` | `on` or `off` (default: off) | Tools run only when your message ends with an approval word |
 | `greenlight_words` | comma-separated words | The approval words for `greenlight` |
-| `automode` | `on` or `off` (default: off; on with `clockwork`) | The model judges every permission ask itself |
+| `automode` | `on` or `off` (default: off; on with `clockwork`) | The model judges every permission ask itself; denies are blocked automatically during unattended work (`clockwork` or an active `/goal`) |
 | `temperature` | number from `0` to `1` | Request body |
 | `max_completion_tokens` | whole number | Request body |
 | `reasoning_budget_tokens` | whole number | Request body |
@@ -296,8 +296,9 @@ or overwriting data, force push, dropping databases). A destructive call is allo
 already exists.
 
 If allowed, the tool runs silently. If denied, the outcome depends on the mode: with plain `automode: on` the call
-goes to you as a normal prompt; with `clockwork: on` the call is blocked and the model gets the judge's reason and
-must find a safer way or explain to you what it tried and why it was blocked. The `read` tool is always allowed. If
+goes to you as a normal prompt; with `clockwork: on`, or while a `/goal` is active for the session, the call is
+blocked and the model gets the judge's reason and must find a safer way or explain to you what it tried and why it
+was blocked. The `read` tool is always allowed. If
 the judge errors or answers garbage, the call goes to you as a normal prompt. After 3 blocks in a row, judging stops
 and you get the prompts again. The judge's last answer per session is shown in the TUI sidebar as an `echo:` line.
 
