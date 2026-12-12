@@ -30,6 +30,11 @@ function open(root: string) {
   const file = path.join(dir, "prompt_log.db")
   if (db && dbPath === file) return db
   mkdirSync(dir, { recursive: true })
+  try {
+    db?.close()
+  } catch {
+    /* already closed */
+  }
   db = new Database(file)
   dbPath = file
   db.run(
