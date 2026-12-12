@@ -329,6 +329,37 @@ reach you — the verifier never blocks output.
 
 `verifier_every` sets how often the check runs: every turn (`1`), every 2 turns (`2`), or every 3 turns (`3`).
 
+## Debug logging
+
+Create a file named `debug` next to the plugin to turn on diagnostics; delete it to turn them off (no restart needed):
+
+```
+touch ~/.config/opencode/plugins/opencode-agent-plus/debug
+```
+
+While the marker exists, two things are written:
+
+- **`debug.log`** (next to the plugin) — one line per event (settings problems, tool shrink, request injection, …). Long lines are truncated and the file is capped, so it stays small.
+- **`.opencode-agent-plus/prompt_log.db`** (in the project directory) — a SQLite table `parts(session, ts, tool, part, text, chars, tokens)` recording every piece of the outbound prompt. The folder and DB are created automatically on first write.
+
+The DB is filled from two layers:
+
+- the **`context` hook** (`logPromptParts`) — the per-piece view OpenCode uses (system pieces + each tool schema), and
+- the **`http.request` hook** (`wireCapture`, session rows prefixed `wire:`) — the exact JSON body sent to the provider, captured in-process.
+
+Token math is copied from OpenCode so the counts match: system `round(chars/4)`, each tool `round(chars/3.5)`, and the tools bucket `round((Σchars + count + 1)/3.5)`. Summary rows `SYSTEM_TOTAL`, `TOOLS_TOTAL`, and `TOTAL` hold the bucket totals.
+
+Per-tool breakdown of the latest request:
+
+```
+sqlite3 -column .opencode-agent-plus/prompt_log.db \
+  "SELECT tool, tokens FROM parts \
+   WHERE ts=(SELECT MAX(ts) FROM parts WHERE session LIKE 'wire:%') AND part='json' \
+   ORDER BY tokens DESC;"
+```
+
+See `docs/token-count.md` for the endpoint-based (non-debug) way to read the same numbers.
+
 ## Notes
 
 - Use `max_completion_tokens`, not `max_tokens`: OpenCode already sends `max_completion_tokens`, and servers use that one.
