@@ -5,7 +5,7 @@ import { log } from "./log"
 
 const REMINDERS: Record<string, string> = {
   concise: [
-    "Be concise and straight to the point. Plain English without jargon. Use ZERO jargon. Do NOT rush. Slow down. The user does not expect you to work fast. Make an accurate plan and communicate your plan with the user before acting. Do what the user asked, and nothing else.",
+    "Be concise and straight to the point. Cut all the crap and jargon, and talk plain English.\nDon't rush. Communicate with user if something is not clear.",
   ].join("\n"),
   off: "",
 }

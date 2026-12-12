@@ -1,6 +1,7 @@
 node_modules/
 .DS_Store
 local/
+.opencode-agent-plus/
 opencode.json
 TODO.md
 examples/

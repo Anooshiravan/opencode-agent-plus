@@ -11,6 +11,8 @@ import { tagFilter } from "./tagfilter"
 import { clockwork } from "./clockwork"
 import { verifier } from "./verifier"
 import { shortToolsDescription } from "./shorttools"
+import { logPromptParts } from "./promptlog"
+import { wireCapture } from "./promptlog"
 import { probe } from "./probe"
 
 // Server half: adds the agent's reminders to every model request and its settings to the request body.
@@ -63,17 +65,22 @@ export default {
     // Injects the thinking budget straight into the outbound request body.
     await budgetInject(ctx, { settings })
 
+    // Debug-only: records the exact outbound provider request into the DB.
+    await wireCapture(ctx)
+
     await ctx.session.hook("context", async (event: any) => {
       const { keys } = await settings(event.agent)
       let model: string | undefined
+      let session: any
       try {
-        const session = await ctx.session.get({ sessionID: event.sessionID })
+        session = await ctx.session.get({ sessionID: event.sessionID })
         model = String(session?.model?.modelID ?? session?.modelID ?? event.model?.modelID ?? event.model?.id ?? "") || undefined
       } catch {
         model = String(event.model?.modelID ?? event.model?.id ?? "") || undefined
       }
       await httpRequest(event, { settings, model })
       await shortToolsDescription(event, { settings })
+      logPromptParts(event, String(session?.location?.project?.directory ?? session?.location?.directory ?? process.cwd()))
       const text = await reminderText(keys)
       if (text) appendBlock(event, "system-reminder", text)
     })
