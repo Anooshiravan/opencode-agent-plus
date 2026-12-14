@@ -23,21 +23,18 @@ per-agent reminders), [#25753](https://github.com/anomalyco/opencode/issues/2575
 injection), [#12498](https://github.com/anomalyco/opencode/issues/12498) (config-driven agent system). All open or
 stale.
 
-### 2. Unnecessary tool calls (auto mode)
+### 2. Permission prompts vs. destructive actions (auto mode)
 
-Agents often call tools even when they could answer directly. Each wasted call costs latency, tokens, and risk.
-Research suggests models **already know** when a tool is needed — the signal is linearly decodable from hidden states
-(AUROC 0.89–0.96) — but they fail to act on it during generation
-([Sun et al., 2025, arXiv:2605.09252](https://arxiv.org/abs/2605.09252)). Prompt-only suppression cuts necessary calls
-too; reasoning about tool necessity still hurts hard tasks.
+With `shell: ask`, every command pops a prompt. Users approve reflexively, so the prompt stops catching the one thing
+that matters: a destructive or irreversible action (deleting data, force push, dropping a database) slipping through.
 
-**Idea:** a hidden judge reviews every permission ask and blocks the destructive or irreversible ones; the rest run
+**Idea:** a hidden judge reviews every permission ask and blocks only the destructive or irreversible ones; the rest run
 without a prompt. Deny with a reason; the model must find a safer way or explain instead.
 
 **Related:** [tool-gates](https://github.com/camjac251/tool-gates) does rule-based gating (YAML patterns, AST parsing)
 for Claude Code and Codex. agent-plus tries model self-judgment instead — no rules to maintain.
 
-### 3. No per-agent request settings (temperature, thinking, etc.)
+### 3. Per-agent request settings (temperature, thinking, etc.)
 
 OpenCode v2 dropped `temperature`, `top_p`, `reasoning_effort`, and `chat_template_kwargs` for OpenAI-compatible
 providers. There is no built-in way to set them per agent.
@@ -66,14 +63,14 @@ turn 20.
 ([Moncada-Ramirez et al., 2025](https://arxiv.org/abs/2509.18970);
 [MeCo, ACL 2025, arXiv:2502.12961](https://arxiv.org/abs/2502.12961)).
 
-### 6. No idle-time planning (pondering)
+### 6. Idle-time planning (pondering)
 
 Agents only think when the user sends a message. Between turns, they sit idle even when the next step seems obvious.
 
 **Idea:** when the session goes idle, run one quiet generate (not saved to history). The result rides into the next
 user message as a `<pondering>` block the model uses silently.
 
-### 7. No hands-off loop (clockwork)
+### 7. Hands-off loop (clockwork)
 
 For long tasks (refactors, migrations), you want the agent to keep going without clicking "continue" every 30 seconds.
 
@@ -358,21 +355,9 @@ touch ~/.config/opencode/plugins/opencode-agent-plus/debug
 While the marker exists, two things are written:
 
 - **`debug.log`** (next to the plugin) — one line per event (settings problems, tool shrink, request injection, …). Long lines are truncated and the file is capped, so it stays small.
-- **`.opencode-agent-plus/wire/`** (in the project directory) — JSON files, one per outbound HTTP request, keeping the last 32. Each file contains the full request body, headers, and messages as sent to the provider. Files are named `<timestamp>_<session>.json`.
-- **`.opencode-agent-plus/prompt_log.db`** (in the project directory) — a SQLite table `parts(session, ts, tool, part, text, chars, tokens)` recording every piece of the outbound prompt (per-piece view from the `context` hook).
+- **`.opencode-agent-plus/wire/`** (in the project directory) — JSON files, one per outbound HTTP request, keeping the last 32. Each file contains the full request body, headers, and messages as sent to the provider. Files are named `<timestamp>_<session>.json`; the matching response is `<timestamp>_<session>.resp.json`.
 
-Token math is copied from OpenCode so the counts match: system `round(chars/4)`, each tool `round(chars/3.5)`, and the tools bucket `round((Σchars + count + 1)/3.5)`. Summary rows `SYSTEM_TOTAL`, `TOOLS_TOTAL`, and `TOTAL` hold the bucket totals.
-
-Per-tool breakdown of the latest request:
-
-```
-sqlite3 -column .opencode-agent-plus/prompt_log.db \
-  "SELECT tool, tokens FROM parts \
-   WHERE ts=(SELECT MAX(ts) FROM parts WHERE session LIKE 'wire:%') AND part='json' \
-   ORDER BY tokens DESC;"
-```
-
-See `docs/token-count.md` for the endpoint-based (non-debug) way to read the same numbers.
+See `docs/wire-read.md` for how to read a captured response, and `docs/token-count.md` for the endpoint-based way to read prompt token counts.
 
 ## Notes
 

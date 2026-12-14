@@ -35,6 +35,33 @@ export function budgetNames(model: string): string[] | undefined {
   return budgets.get(model) ?? budgets.get(bareModel(model))
 }
 
+// The reasoning_effort levels the server accepted, or undefined when unknown.
+export function supportedLevels(model: string): string[] | undefined {
+  return probed.get(model) ?? probed.get(bareModel(model))
+}
+
+// Probe a model's accepted reasoning_effort levels using its captured endpoint.
+// Called when adaptive_thinking or reasoning_effort needs the set but no probe result exists yet.
+const probingLevels = new Map<string, Promise<string[]>>()
+export function ensureLevelsProbe(model: string): Promise<string[]> {
+  const key = bareModel(model)
+  const cached = probed.get(model) ?? probed.get(key)
+  if (cached) return Promise.resolve(cached)
+  const running = probingLevels.get(key)
+  if (running) return running
+  const endpoint = endpoints.get(model) ?? endpoints.get(key)
+  if (!endpoint) return Promise.resolve([])
+  const p = probeEndpoint(endpoint, model)
+    .then((levels) => {
+      if (levels?.length) probed.set(model, levels)
+      return levels ?? []
+    })
+    .catch(() => [] as string[])
+    .finally(() => probingLevels.delete(key))
+  probingLevels.set(key, p)
+  return p
+}
+
 // Auto-probe a model's accepted budget names using the endpoint captured from its requests.
 // Called when a budgeted request arrives with no probe result yet (e.g. right after a restart).
 const probing = new Map<string, Promise<string[]>>()

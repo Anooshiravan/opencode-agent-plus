@@ -11,7 +11,6 @@ import { tagFilter } from "./tagfilter"
 import { clockwork } from "./clockwork"
 import { verifier } from "./verifier"
 import { shortToolsDescription } from "./shorttools"
-import { logPromptParts } from "./promptlog"
 import { wireCapture } from "./wirecapture"
 import { probe } from "./probe"
 import { adaptiveThinking } from "./adaptivethinking"
@@ -67,6 +66,12 @@ export default {
     await budgetInject(ctx, { settings })
 
     await ctx.session.hook("context", async (event: any) => {
+      // First turn (no assistant reply yet): skip all agent-plus injections.
+      // With tools present and no real task, the model misreads the reminder and
+      // answers "I cannot find..." instead of greeting. From the second turn on it
+      // behaves normally.
+      const msgs = event.messages ?? []
+      if (!msgs.some((m: any) => m.role === "assistant" || m.type === "assistant")) return
       const { keys } = await settings(event.agent)
       let model: string | undefined
       let session: any
@@ -78,7 +83,6 @@ export default {
       }
       await httpRequest(event, { settings, model })
       await shortToolsDescription(event, { settings })
-      logPromptParts(event, String(session?.location?.project?.directory ?? session?.location?.directory ?? process.cwd()))
       const text = await reminderText(keys)
       if (text) appendBlock(event, "system-reminder", text)
     })

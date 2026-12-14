@@ -139,10 +139,47 @@ function safeSsh(args: string[]): boolean {
   return safeCommand(rest.slice(1).join(" "))
 }
 
+// Commands that change running state but do not delete or overwrite files.
+// They are not auto-allowed and not judged: they go to the user's ask loop.
+const STATEFUL_COMMANDS = new Set([
+  "kill", "pkill", "killall",
+  "chmod", "chown", "chgrp",
+  "curl", "wget",
+  "launchctl", "systemctl",
+  "npm", "pip", "brew",
+])
+// git/docker only for their non-destructive subcommands.
+const STATEFUL_GIT_SUBS = new Set(["add", "commit", "checkout", "switch", "merge", "stash", "pull", "fetch"])
+const STATEFUL_DOCKER_SUBS = new Set(["start", "stop", "restart", "run", "exec"])
+
+// One simple command is stateful if it changes state without touching files.
+function statefulCommand(command: string): boolean {
+  if (UNSAFE_CHARS.test(unquoted(command))) return false
+  const parts = words(command)
+  if (!parts) return false
+  const [name, ...rest] = parts
+  if (STATEFUL_COMMANDS.has(name)) return true
+  if (name === "git") {
+    const sub = rest.find((r) => !r.startsWith("-"))
+    return sub !== undefined && STATEFUL_GIT_SUBS.has(sub)
+  }
+  if (name === "docker") {
+    const sub = rest.find((r) => !r.startsWith("-"))
+    return sub !== undefined && STATEFUL_DOCKER_SUBS.has(sub)
+  }
+  return false
+}
+
 // Is this permission event safe to allow? `action` and `resources` come from the hook event.
 export function isSafeToolCall(action: string, resources: readonly string[]): boolean {
   if (SAFE_ACTIONS.has(action)) return true
   if (action !== "shell") return false
   // The scanner splits compound commands into several resources: every part must be safe.
   return resources.length > 0 && resources.every(safeCommand)
+}
+
+// Is this permission event a stateful command? It must go to the ask loop, not the judge.
+export function isStatefulToolCall(action: string, resources: readonly string[]): boolean {
+  if (action !== "shell") return false
+  return resources.length > 0 && resources.every(statefulCommand)
 }

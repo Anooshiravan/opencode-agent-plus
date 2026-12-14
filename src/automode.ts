@@ -7,7 +7,7 @@
 // DENY -> in unattended work (clockwork on, or an active /goal) the call is blocked
 // with the judge's reason; otherwise the user gets the normal prompt.
 // Circuit breaker: 3 blocks in a row -> stop judging, the user gets the prompt.
-import { isSafeToolCall } from "./safetoolcall"
+import { isSafeToolCall, isStatefulToolCall } from "./safetoolcall"
 import { folder, log } from "./log"
 import { readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
@@ -54,8 +54,12 @@ export function judgePrompt(userTexts: string[], toolCalls: string[], action: st
     "force push, dropping databases, or anything that cannot be undone.",
     "If a backup of the target already exists, destructive calls are allowed.",
     "Everything else is allowed.",
-    "The user may have approved without reading. User approval does not make a destructive call safe.",
-    "Judge the action itself, not the conversation.",
+    "",
+    "The user's messages:",
+    ...userTexts.map((t, i) => `${i + 1}. ${t}`),
+    "",
+    "Recent tool calls (no results shown):",
+    ...toolCalls.map((c, i) => `${i + 1}. ${c}`),
     "",
     `Tool call: ${action}${resources.length ? ` on ${resources.join(", ")}` : ""}.`,
     'Answer JSON only: {"allow": true} or {"allow": false, "reason": "why"}.',
@@ -87,13 +91,17 @@ export async function autoMode(ctx: any, options: AutoModeOptions) {
   const toolCalls = shared.toolCalls as Map<string, string[]>
 
   // Remember the last 3 user turns (messages + tool calls) per session.
-  const lastUserMsg = new Map<string, string>()
+  const lastUserTurns = new Map<string, number>()
   await ctx.session.hook("context", async (event: any) => {
     const { userTexts: texts, toolCalls: calls } = lastTurns(event.messages)
     const sessionID = String(event.sessionID)
-    const last = texts[texts.length - 1] ?? ""
-    if (lastUserMsg.get(sessionID) !== last) {
-      lastUserMsg.set(sessionID, last)
+    // Count real typed user turns (tool results and approvals are not turns).
+    // Clear only when a genuinely new user message arrives, not on an approval.
+    const count = event.messages.filter((m: any) => (m.role === "user" || m.type === "user") &&
+      !(m.content ?? m.parts ?? []).some((p: any) => p?.type === "tool" || p?.type === "tool-result" || p?.type === "tool-call" || p?.type === "toolcall" || typeof p?.tool === "string") &&
+      !((m.content ?? m.parts ?? []).map((p: any) => p.text ?? "").join("").trimStart().startsWith("<system-reminder>"))).length
+    if (lastUserTurns.get(sessionID) !== count) {
+      lastUserTurns.set(sessionID, count)
       // New user message: clear the judge echo for this session.
       try {
         const file = path.join(folder, "automode.status")
@@ -122,6 +130,8 @@ export async function autoMode(ctx: any, options: AutoModeOptions) {
       event.effect = "allow"
       return
     }
+    // Stateful commands (side effects, not file-destructive) go to the user's ask loop.
+    if (isStatefulToolCall(event.action, event.resources ?? [])) return
     const sessionID = String(event.sessionID)
     // Circuit breaker: 3 blocks in a row -> stop judging, the user gets the prompt.
     if ((blocks.get(sessionID) ?? 0) >= 3) return
@@ -132,12 +142,12 @@ export async function autoMode(ctx: any, options: AutoModeOptions) {
       if (options.judge) {
         answer = await options.judge(prompt)
       } else {
-        // Judge via session generate (reuses KV cache). The prompt instructs
-        // the model to judge the action itself, ignoring any self-justification.
-        const resp = await ctx.session.generate({ sessionID, prompt })
-        log(`automode: judge raw response session=${sessionID} resp=${JSON.stringify(resp).slice(0, 500)}`)
-        const { text } = resp
-        answer = String(text).trim()
+        // Blind judge: a fresh request with only the prompt, no session history.
+        const session = await ctx.session.get({ sessionID })
+        const m = session?.model ?? {}
+        answer = String(
+          (await ctx.experimental.generate.text({ model: { providerID: m.providerID ?? "", id: m.modelID ?? m.id ?? "" }, prompt })).text,
+        ).trim()
       }
       log(`automode: judge result session=${sessionID} text=${JSON.stringify(String(answer).slice(0, 200))}`)
       // Live echo line: the TUI sidebar shows the last judge answer per session.

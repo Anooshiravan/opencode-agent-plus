@@ -7,6 +7,7 @@ import path from "node:path"
 import { writeFileSync } from "node:fs"
 import { folder, log } from "./log"
 import { realUserTexts } from "./context"
+import { ensureLevelsProbe } from "./probe"
 
 // Status file the TUI sidebar watches: { sessionID: { level } }
 const statusFile = path.join(folder, "adaptivethinking.status")
@@ -22,7 +23,7 @@ function setStatus(sessionID: string, level: string) {
 
 const PROBE_PROMPT = [
   "You MUST reply with exactly one word and nothing else. No explanation, no punctuation, no sentences.",
-  "Based on the conversation above, what thinking level does your next reply need?",
+  "What thinking level do you need to answer user's last message or task?",
   "off = trivial (greeting, yes/no, single fact)",
   "low = simple (short answer, minor edit)",
   "medium = normal (multi-step, code, explanation)",
@@ -86,8 +87,18 @@ export async function adaptiveThinking(ctx: any, { settings }: { settings: (agen
       delete j.thinking_token_budget
       j.chat_template_kwargs = { ...(j.chat_template_kwargs ?? {}), enable_thinking: false }
     } else {
-      j.reasoning_effort = level
-      j.thinking_token_budget = BUDGETS[level]
+      // Clamp to a level the server accepts, so an unsupported value never 400s the request.
+      const supported = await ensureLevelsProbe(event.model?.modelID ?? event.model?.id ?? event.model ?? "")
+      let use = level
+      if (supported.length && !supported.includes(use)) {
+        const RANK = ["low", "medium", "high", "xhigh"]
+        const MAP: Record<string, string> = { high: "xhigh", xhigh: "high" }
+        if (MAP[use] && supported.includes(MAP[use])) use = MAP[use]
+        else use = RANK.filter((r) => supported.includes(r)).sort((a, b) => RANK.indexOf(a) - RANK.indexOf(b))[0] ?? "low"
+        log(`adaptive_thinking: clamped level=${level}->${use} session=${event.sessionID} supported=${supported.join(",")}`)
+      }
+      j.reasoning_effort = use
+      j.thinking_token_budget = BUDGETS[use] ?? BUDGETS[level]
       j.chat_template_kwargs = { ...(j.chat_template_kwargs ?? {}), enable_thinking: true }
     }
     const out = JSON.stringify(j)
