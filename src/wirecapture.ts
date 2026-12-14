@@ -7,6 +7,10 @@ import { log } from "./log"
 
 const marker = path.join(path.resolve(path.dirname(new URL(import.meta.url).pathname)), "..", "debug")
 
+// Maps the outbound Request object to the wire base name so the matching
+// response is written with the same name (`.resp.json`).
+const baseNames = new WeakMap<object, string>()
+
 export function wireCapture(ctx: any) {
   ctx.session.hook("http.request", async (event: any) => {
     if (!existsSync(marker)) return
@@ -29,12 +33,43 @@ export function wireCapture(ctx: any) {
 
       const ts = new Date().toISOString().replace(/[:.]/g, "-")
       const session = String(event.sessionID ?? "unknown").slice(0, 20)
-      const file = path.join(dir, `${ts}_${session}.json`)
+      const base = `${ts}_${session}`
+      baseNames.set(event.request, base)
+      const file = path.join(dir, `${base}.json`)
       writeFileSync(file, JSON.stringify({ url, headers, body: JSON.parse(body) }, null, 2))
 
       // Rotate: keep last 32.
       const files = readdirSync(dir).filter((f) => f.endsWith(".json")).sort()
       while (files.length > 32) unlinkSync(path.join(dir, files.shift()!))
+
+      log(`wire: saved ${file}`)
+    } catch (e: any) {
+      log(`wire: ERROR ${e?.message ?? e}`)
+    }
+  })
+
+  ctx.session.hook("http.response", async (event: any) => {
+    if (!existsSync(marker)) return
+    const url = String(event.request?.url ?? "")
+    if (!url.includes("/chat/completions")) return
+    try {
+      let root = process.cwd()
+      try {
+        const s = await ctx.session.get({ sessionID: event.sessionID })
+        root = String(s?.location?.project?.directory ?? s?.location?.directory ?? process.cwd())
+      } catch {
+        /* fall back to cwd */
+      }
+      const dir = path.join(root, ".opencode-agent-plus", "wire")
+      mkdirSync(dir, { recursive: true })
+
+      const body = await event.response.clone().text()
+
+      const ts = new Date().toISOString().replace(/[:.]/g, "-")
+      const session = String(event.sessionID ?? "unknown").slice(0, 20)
+      const base = baseNames.get(event.request) ?? `${ts}_${session}`
+      const file = path.join(dir, `${base}.resp.json`)
+      writeFileSync(file, JSON.stringify({ url, status: event.response.status, body }, null, 2))
 
       log(`wire: saved ${file}`)
     } catch (e: any) {

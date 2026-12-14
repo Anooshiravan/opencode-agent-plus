@@ -49,7 +49,7 @@ const OPENCODE_KEYS = [
   "disabled",
   "request",
 ]
-const KNOWN = new Set([...OPENCODE_KEYS, "reminder", "greenlight", "greenlight_words", "automode", "judge_thinking", "pondering", "tag_filter", "clockwork", "verifier", "verifier_every", "shrink_tools", "setting_panel", "max_tool_repeat", "adaptive_thinking", ...BODY, ...TEMPLATE_KWARGS])
+const KNOWN = new Set([...OPENCODE_KEYS, "reminder", "greenlight", "greenlight_words", "automode", "pondering", "tag_filter", "clockwork", "verifier", "verifier_every", "shrink_tools", "setting_panel", "max_tool_repeat", "adaptive_thinking", "echo", ...BODY, ...TEMPLATE_KWARGS])
 
 export const read = (file: string) => readFile(file, "utf8").catch(() => "")
 
@@ -109,7 +109,6 @@ export function frontmatter(text: string): Record<string, string> {
 const SETTING_ORDER = [
   "reminder",
   "automode",
-  "judge_thinking",
   "clockwork",
   "verifier",
   "verifier_every",
@@ -123,6 +122,7 @@ const SETTING_ORDER = [
   "thinking_token_budget",
   "temperature",
   "setting_panel",
+  "echo",
 ]
 
 // Groups top-level key lines (with their block continuations) and returns
@@ -230,7 +230,7 @@ export function requestValue(key: string, value: string): { value: number | bool
 
 // Everything wrong in an agent file: misspelled keys and wrong values.
 export async function problems(keys: Record<string, string>) {
-  const ON_OFF = ["greenlight", "automode", "judge_thinking", "pondering", "tag_filter", "clockwork", "shrink_tools", "setting_panel", "adaptive_thinking"]
+  const ON_OFF = ["greenlight", "automode", "pondering", "tag_filter", "clockwork", "shrink_tools", "setting_panel", "adaptive_thinking", "echo"]
   const flags = ON_OFF.flatMap((k) => (keys[k] && !["on", "off"].includes(keys[k]) ? [`${k}: must be on or off`] : []))
   const toolRepeat =
     keys.max_tool_repeat && !/^\d+$/.test(keys.max_tool_repeat) ? ["max_tool_repeat: must be a whole number"] : []

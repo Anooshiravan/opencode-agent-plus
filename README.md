@@ -175,6 +175,7 @@ You help the user write and edit text.
 | `verifier` | `on` or `off` (default: off) | After each turn, judge the reply and nudge the agent to self-correct |
 | `verifier_every` | `1`, `2` or `3` (default: `1`) | Check every turn, every 2 turns, or every 3 turns |
 | `adaptive_thinking` | `on` or `off` (default: off) | Probe the model before each turn to pick thinking level (off/low/medium/high) |
+| `echo` | `on` or `off` (default: on) | Show the judge's last answer in the sidebar |
 
 Names are sent as written. A setting with a wrong value is not sent.
 
@@ -291,17 +292,18 @@ With `automode: on` (turned on for you by `clockwork: on`), every permission **a
 before it runs. Your `opencode.json` rules stay final: `allow` runs, `deny` is dead, only `ask` is judged. Safe
 read-only commands pass without the judge.
 
-The judge is reasoning-blind: it sees only the last 3 user turns — their messages plus the bare tool calls made in
-those turns (no results, no agent replies). It blocks a call only when it is destructive or irreversible (deleting
-or overwriting data, force push, dropping databases). A destructive call is allowed when a backup of the target
-already exists.
+The judge runs in the same session (reuses the KV cache for speed) but is instructed to judge the action itself,
+not the conversation. It blocks a call only when it is destructive or irreversible (deleting or overwriting data,
+force push, dropping databases). A destructive call is allowed when a backup of the target already exists. User
+approval does not count — the user may have approved without reading.
 
 If allowed, the tool runs silently. If denied, the outcome depends on the mode: with plain `automode: on` the call
 goes to you as a normal prompt; with `clockwork: on`, or while a `/goal` is active for the session, the call is
 blocked and the model gets the judge's reason and must find a safer way or explain to you what it tried and why it
 was blocked. The `read` tool is always allowed. If
 the judge errors or answers garbage, the call goes to you as a normal prompt. After 3 blocks in a row, judging stops
-and you get the prompts again. The judge's last answer per session is shown in the TUI sidebar as an `echo:` line.
+and you get the prompts again. The judge's last answer per session is shown in the TUI sidebar as an `echo:` line
+(clears when you send a new message). Toggle with `echo: on/off`.
 
 ## Clockwork
 

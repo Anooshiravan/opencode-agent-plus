@@ -28,6 +28,7 @@ function sidebarLines(keys: Record<string, string>) {
   if ("max_tool_repeat" in keys) lines.push(`max_tool_repeat: ${keys.max_tool_repeat}`)
   if ("tag_filter" in keys) lines.push(`tag_filter: ${onOff(keys.tag_filter)}`)
   if ("adaptive_thinking" in keys) lines.push(`adaptive_thinking: ${onOff(keys.adaptive_thinking)}`)
+  if ("echo" in keys) lines.push(`echo: ${onOff(keys.echo)}`)
   if ("reasoning_effort" in keys && "value" in requestValue("reasoning_effort", keys.reasoning_effort))
     lines.push(`reasoning_effort: ${keys.reasoning_effort}`)
   for (const k of BODY) {
@@ -60,6 +61,7 @@ const ROWS: { key: string; kind: "toggle" | "text" | "reminder" | "choice"; titl
   { key: "thinking_token_budget", kind: "text", title: "thinking_budget", defaultLabel: "off" },
   { key: "temperature", kind: "choice", values: ["0", "0.2", "0.4", "0.6", "0.7", "0.8", "0.9", "1"], offLabel: "default (model)" },
   { key: "setting_panel", kind: "toggle", defaultLabel: "on" },
+  { key: "echo", kind: "toggle", defaultLabel: "on" },
 ]
 
 export default {
@@ -166,7 +168,7 @@ export default {
           () => agent() && { agent: agent()!, version: agentsVersion() },
           async ({ agent }) => {
             const keys = frontmatter((await agentFile(directory, agent)).text)
-            return keys.setting_panel === "off" ? null : sidebarLines(keys)
+            return keys.setting_panel === "off" ? null : { lines: sidebarLines(keys), keys }
           },
         )
         // Live line: spinner while pondering, "on (idle)" when enabled and done, "off" when disabled.
@@ -180,17 +182,26 @@ export default {
           return `cache: ${pct}%`
         })
         const shown = createMemo(() => {
-          const base = lines()
-          if (!base) return []
+          const data = lines()
+          if (!data) return []
+          const base = data.lines
+          const keys = data.keys
           const je = judgeText()[props.sessionID]
-          const ls = [...base, cacheLine(), `echo: ${je ? `${je.at}\n${je.text}` : ""}`]
+          const at = adaptiveStatus()[props.sessionID]
+          const echoOn = keys.echo !== "off"
+          const ls: string[] = [...base, cacheLine()]
+          if (echoOn) {
+            const ts = je?.at ?? new Date().toTimeString().slice(0, 8)
+            const thinking = at?.level ? `\n[thinking: ${at.level}]` : ""
+            const body = je ? `\n${je.text.trim()}` : ""
+            ls.push(`echo: ${ts}${thinking}${body}`)
+          }
           const sv = verifierStatus()[props.sessionID]
           if (sv) {
             const idx = ls.findIndex((l) => l === "verifier: on")
             if (idx >= 0) ls[idx] = `verifier: on (last: ${sv.verdict})`
           }
-          const at = adaptiveStatus()[props.sessionID]
-          if (at?.level) ls.push(`thinking: ${at.level}`)
+          log(`sidebar: ${JSON.stringify(ls)}`)
           if (!ls.includes("pondering: on")) return ls
           const st = statuses()[props.sessionID]
           const busy = st?.state === "busy"

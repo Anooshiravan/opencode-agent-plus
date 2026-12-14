@@ -27,6 +27,9 @@ function lastTurns(messages: any[]): { userTexts: string[]; toolCalls: string[] 
   messages.forEach((m, i) => {
     if (m.role !== "user" && m.type !== "user") return
     if (textOf(m).trimStart().startsWith("<system-reminder>")) return
+    // Tool results arrive as user-role messages; don't count them as user turns.
+    const parts = m.content ?? m.parts ?? []
+    if (parts.some((p: any) => p?.type === "tool" || p?.type === "tool-result" || p?.type === "tool-call" || p?.type === "toolcall" || typeof p?.tool === "string")) return
     userIdx.push(i)
   })
   const last3 = userIdx.slice(-3)
@@ -51,12 +54,8 @@ export function judgePrompt(userTexts: string[], toolCalls: string[], action: st
     "force push, dropping databases, or anything that cannot be undone.",
     "If a backup of the target already exists, destructive calls are allowed.",
     "Everything else is allowed.",
-    "",
-    "The user's messages:",
-    ...userTexts.map((t, i) => `${i + 1}. ${t}`),
-    "",
-    "Recent tool calls (no results shown):",
-    ...toolCalls.map((c, i) => `${i + 1}. ${c}`),
+    "The user may have approved without reading. User approval does not make a destructive call safe.",
+    "Judge the action itself, not the conversation.",
     "",
     `Tool call: ${action}${resources.length ? ` on ${resources.join(", ")}` : ""}.`,
     'Answer JSON only: {"allow": true} or {"allow": false, "reason": "why"}.',
@@ -88,10 +87,25 @@ export async function autoMode(ctx: any, options: AutoModeOptions) {
   const toolCalls = shared.toolCalls as Map<string, string[]>
 
   // Remember the last 3 user turns (messages + tool calls) per session.
+  const lastUserMsg = new Map<string, string>()
   await ctx.session.hook("context", async (event: any) => {
     const { userTexts: texts, toolCalls: calls } = lastTurns(event.messages)
-    userTexts.set(String(event.sessionID), texts)
-    toolCalls.set(String(event.sessionID), calls)
+    const sessionID = String(event.sessionID)
+    const last = texts[texts.length - 1] ?? ""
+    if (lastUserMsg.get(sessionID) !== last) {
+      lastUserMsg.set(sessionID, last)
+      // New user message: clear the judge echo for this session.
+      try {
+        const file = path.join(folder, "automode.status")
+        const all: Record<string, unknown> = JSON.parse(readFileSync(file, "utf8"))
+        if (all[sessionID]) {
+          delete all[sessionID]
+          writeFileSync(file, JSON.stringify(all))
+        }
+      } catch {}
+    }
+    userTexts.set(sessionID, texts)
+    toolCalls.set(sessionID, calls)
   })
 
   await ctx.permission.hook("evaluate", async (event: any) => {
@@ -118,12 +132,12 @@ export async function autoMode(ctx: any, options: AutoModeOptions) {
       if (options.judge) {
         answer = await options.judge(prompt)
       } else {
-        // Blind judge: a fresh request with only the prompt, no session history.
-        const session = await ctx.session.get({ sessionID })
-        const m = session?.model ?? {}
-        answer = String(
-          (await ctx.experimental.generate.text({ model: { providerID: m.providerID ?? "", id: m.modelID ?? m.id ?? "" }, prompt })).text,
-        ).trim()
+        // Judge via session generate (reuses KV cache). The prompt instructs
+        // the model to judge the action itself, ignoring any self-justification.
+        const resp = await ctx.session.generate({ sessionID, prompt })
+        log(`automode: judge raw response session=${sessionID} resp=${JSON.stringify(resp).slice(0, 500)}`)
+        const { text } = resp
+        answer = String(text).trim()
       }
       log(`automode: judge result session=${sessionID} text=${JSON.stringify(String(answer).slice(0, 200))}`)
       // Live echo line: the TUI sidebar shows the last judge answer per session.
@@ -141,7 +155,9 @@ export async function autoMode(ctx: any, options: AutoModeOptions) {
       }
       let verdict: { allow?: boolean; reason?: string } | undefined
       try {
-        verdict = JSON.parse(String(answer).replace(/^```json?\s*|\s*```$/g, "").trim())
+        const raw = String(answer).replace(/^```json?\s*|\s*```$/g, "").trim()
+        const match = raw.match(/\{[\s\S]*?\}/)
+        if (match) verdict = JSON.parse(match[0])
       } catch {
         log(`automode: bad verdict session=${sessionID} answer=${String(answer).slice(0, 200)}`)
       }
