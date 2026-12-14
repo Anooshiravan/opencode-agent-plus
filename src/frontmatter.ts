@@ -49,7 +49,7 @@ const OPENCODE_KEYS = [
   "disabled",
   "request",
 ]
-const KNOWN = new Set([...OPENCODE_KEYS, "reminder", "greenlight", "greenlight_words", "automode", "judge_thinking", "pondering", "tag_filter", "clockwork", "verifier", "verifier_every", "shrink_tools", "setting_panel", "max_tool_repeat", ...BODY, ...TEMPLATE_KWARGS])
+const KNOWN = new Set([...OPENCODE_KEYS, "reminder", "greenlight", "greenlight_words", "automode", "judge_thinking", "pondering", "tag_filter", "clockwork", "verifier", "verifier_every", "shrink_tools", "setting_panel", "max_tool_repeat", "adaptive_thinking", ...BODY, ...TEMPLATE_KWARGS])
 
 export const read = (file: string) => readFile(file, "utf8").catch(() => "")
 
@@ -118,6 +118,7 @@ const SETTING_ORDER = [
   "shrink_tools",
   "greenlight",
   "greenlight_words",
+  "adaptive_thinking",
   "reasoning_effort",
   "thinking_token_budget",
   "temperature",
@@ -229,7 +230,7 @@ export function requestValue(key: string, value: string): { value: number | bool
 
 // Everything wrong in an agent file: misspelled keys and wrong values.
 export async function problems(keys: Record<string, string>) {
-  const ON_OFF = ["greenlight", "automode", "judge_thinking", "pondering", "tag_filter", "clockwork", "shrink_tools", "setting_panel"]
+  const ON_OFF = ["greenlight", "automode", "judge_thinking", "pondering", "tag_filter", "clockwork", "shrink_tools", "setting_panel", "adaptive_thinking"]
   const flags = ON_OFF.flatMap((k) => (keys[k] && !["on", "off"].includes(keys[k]) ? [`${k}: must be on or off`] : []))
   const toolRepeat =
     keys.max_tool_repeat && !/^\d+$/.test(keys.max_tool_repeat) ? ["max_tool_repeat: must be a whole number"] : []

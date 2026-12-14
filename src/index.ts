@@ -12,8 +12,9 @@ import { clockwork } from "./clockwork"
 import { verifier } from "./verifier"
 import { shortToolsDescription } from "./shorttools"
 import { logPromptParts } from "./promptlog"
-import { wireCapture } from "./promptlog"
+import { wireCapture } from "./wirecapture"
 import { probe } from "./probe"
+import { adaptiveThinking } from "./adaptivethinking"
 
 // Server half: adds the agent's reminders to every model request and its settings to the request body.
 // The supported frontmatter keys are listed in frontmatter.ts and explained in README.md.
@@ -65,9 +66,6 @@ export default {
     // Injects the thinking budget straight into the outbound request body.
     await budgetInject(ctx, { settings })
 
-    // Debug-only: records the exact outbound provider request into the DB.
-    await wireCapture(ctx)
-
     await ctx.session.hook("context", async (event: any) => {
       const { keys } = await settings(event.agent)
       let model: string | undefined
@@ -84,5 +82,11 @@ export default {
       const text = await reminderText(keys)
       if (text) appendBlock(event, "system-reminder", text)
     })
+
+    // `adaptive_thinking: on` — probe the model for the thinking level before each turn.
+    await adaptiveThinking(ctx, { settings })
+
+    // Debug-only: records the exact outbound provider request as JSON files.
+    await wireCapture(ctx)
   },
 }

@@ -162,6 +162,13 @@ export function wireCapture(ctx: any) {
       insert.run(session, ts, "TOOLS_TOTAL", "sum", "", toolsLen, toolsTotal)
       insert.run(session, ts, "TOTAL", "sum", "", 0, grand)
 
+      // Full body, headers, and messages for troubleshooting.
+      insert.run(session, ts, "BODY", "json", body, body.length, 0)
+      const headers: Record<string, string> = {}
+      try { event.request.headers.forEach((v: string, k: string) => (headers[k] = v)) } catch {}
+      insert.run(session, ts, "HEADERS", "json", JSON.stringify(headers), 0, 0)
+      insert.run(session, ts, "MESSAGES", "json", JSON.stringify(j.messages ?? []), 0, 0)
+
       log(`wire: session=${session} system=${systemTotal} tools=${toolsTotal} (${tools.length}) grand=${grand}`)
     } catch (e: any) {
       log(`wire: ERROR ${e?.message ?? e}`)

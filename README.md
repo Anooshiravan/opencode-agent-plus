@@ -156,7 +156,7 @@ You help the user write and edit text.
 
 | Key | Value | Effect |
 | --- | --- | --- |
-| `reminder` | `concise`, `off`, or text (one line or a `\|` block) | Built-in or custom reminder, added as the last message of every model request |
+| `reminder` | `concise`, `patient`, `planner`, `off`, or text (one line or a `\|` block) | Built-in or custom reminder, added as the last message of every model request |
 | `max_tool_repeat` | whole number | Max times the same tool call may repeat in a row |
 | `greenlight` | `on` or `off` (default: off) | Tools run only when your message ends with an approval word |
 | `greenlight_words` | comma-separated words | The approval words for `greenlight` |
@@ -174,6 +174,7 @@ You help the user write and edit text.
 | `clockwork` | `on` or `off` (default: off) | Run the agent hands-off with auto-continue |
 | `verifier` | `on` or `off` (default: off) | After each turn, judge the reply and nudge the agent to self-correct |
 | `verifier_every` | `1`, `2` or `3` (default: `1`) | Check every turn, every 2 turns, or every 3 turns |
+| `adaptive_thinking` | `on` or `off` (default: off) | Probe the model before each turn to pick thinking level (off/low/medium/high) |
 
 Names are sent as written. A setting with a wrong value is not sent.
 
@@ -328,6 +329,48 @@ is found, a correction message (phrased as if from the user) is injected asking 
 reach you — the verifier never blocks output.
 
 `verifier_every` sets how often the check runs: every turn (`1`), every 2 turns (`2`), or every 3 turns (`3`).
+
+## Adaptive thinking
+
+With `adaptive_thinking: on`, before each user turn the plugin sends a short probe to the model asking it to rate the
+upcoming task (off / low / medium / high). The chosen level is written into the request body at the HTTP layer:
+
+| Level | `reasoning_effort` | `thinking_token_budget` | `chat_template_kwargs.enable_thinking` |
+|-------|--------------------|-------------------------|----------------------------------------|
+| off   | *(removed)*        | *(removed)*             | `false`                                |
+| low   | `"low"`            | `512`                   | `true`                                 |
+| medium| `"medium"`         | `1024`                  | `true`                                 |
+| high  | `"high"`           | `4096`                  | `true`                                 |
+
+The probe runs once per user message (not per tool-call round). The chosen level is shown in the sidebar as an orange
+`thinking:` line.
+
+## Debug logging
+
+Create a file named `debug` next to the plugin to turn on diagnostics; delete it to turn them off (no restart needed):
+
+```
+touch ~/.config/opencode/plugins/opencode-agent-plus/debug
+```
+
+While the marker exists, two things are written:
+
+- **`debug.log`** (next to the plugin) — one line per event (settings problems, tool shrink, request injection, …). Long lines are truncated and the file is capped, so it stays small.
+- **`.opencode-agent-plus/wire/`** (in the project directory) — JSON files, one per outbound HTTP request, keeping the last 32. Each file contains the full request body, headers, and messages as sent to the provider. Files are named `<timestamp>_<session>.json`.
+- **`.opencode-agent-plus/prompt_log.db`** (in the project directory) — a SQLite table `parts(session, ts, tool, part, text, chars, tokens)` recording every piece of the outbound prompt (per-piece view from the `context` hook).
+
+Token math is copied from OpenCode so the counts match: system `round(chars/4)`, each tool `round(chars/3.5)`, and the tools bucket `round((Σchars + count + 1)/3.5)`. Summary rows `SYSTEM_TOTAL`, `TOOLS_TOTAL`, and `TOTAL` hold the bucket totals.
+
+Per-tool breakdown of the latest request:
+
+```
+sqlite3 -column .opencode-agent-plus/prompt_log.db \
+  "SELECT tool, tokens FROM parts \
+   WHERE ts=(SELECT MAX(ts) FROM parts WHERE session LIKE 'wire:%') AND part='json' \
+   ORDER BY tokens DESC;"
+```
+
+See `docs/token-count.md` for the endpoint-based (non-debug) way to read the same numbers.
 
 ## Notes
 

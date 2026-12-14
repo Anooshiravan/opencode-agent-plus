@@ -27,6 +27,7 @@ function sidebarLines(keys: Record<string, string>) {
   if ("greenlight" in keys) lines.push(`greenlight: ${onOff(keys.greenlight)}`)
   if ("max_tool_repeat" in keys) lines.push(`max_tool_repeat: ${keys.max_tool_repeat}`)
   if ("tag_filter" in keys) lines.push(`tag_filter: ${onOff(keys.tag_filter)}`)
+  if ("adaptive_thinking" in keys) lines.push(`adaptive_thinking: ${onOff(keys.adaptive_thinking)}`)
   if ("reasoning_effort" in keys && "value" in requestValue("reasoning_effort", keys.reasoning_effort))
     lines.push(`reasoning_effort: ${keys.reasoning_effort}`)
   for (const k of BODY) {
@@ -54,6 +55,7 @@ const ROWS: { key: string; kind: "toggle" | "text" | "reminder" | "choice"; titl
   { key: "greenlight", kind: "toggle", defaultLabel: "off" },
   { key: "greenlight_words", kind: "text", defaultLabel: "built-in list" },
   { key: "tag_filter", kind: "toggle", defaultLabel: "off" },
+  { key: "adaptive_thinking", kind: "toggle", defaultLabel: "off" },
   { key: "reasoning_effort", kind: "choice", values: ["low", "medium", "high", "xhigh"], offLabel: "default (model)" },
   { key: "thinking_token_budget", kind: "text", title: "thinking_budget", defaultLabel: "off" },
   { key: "temperature", kind: "choice", values: ["0", "0.2", "0.4", "0.6", "0.7", "0.8", "0.9", "1"], offLabel: "default (model)" },
@@ -113,6 +115,15 @@ export default {
       } catch {}
     }
     watchFile(judgeFile, { interval: 300 }, readJudge)
+    // Live adaptive_thinking level written by the server plugin: { sessionID: { level } }
+    const adaptiveFile = path.join(folder, "adaptivethinking.status")
+    const [adaptiveStatus, setAdaptiveStatus] = createSignal<Record<string, { level: string }>>({})
+    const readAdaptive = () => {
+      try {
+        setAdaptiveStatus(JSON.parse(readFileSync(adaptiveFile, "utf8")))
+      } catch {}
+    }
+    watchFile(adaptiveFile, { interval: 300 }, readAdaptive)
     // reasoning_effort format probe: the TUI writes probe.request, the server plugin answers in probe.status.
     const probeRequestFile = path.join(folder, "probe.request")
     const probeStatusFile = path.join(folder, "probe.status")
@@ -178,6 +189,8 @@ export default {
             const idx = ls.findIndex((l) => l === "verifier: on")
             if (idx >= 0) ls[idx] = `verifier: on (last: ${sv.verdict})`
           }
+          const at = adaptiveStatus()[props.sessionID]
+          if (at?.level) ls.push(`thinking: ${at.level}`)
           if (!ls.includes("pondering: on")) return ls
           const st = statuses()[props.sessionID]
           const busy = st?.state === "busy"
@@ -212,8 +225,9 @@ export default {
                   const at = line.indexOf(": ")
                   const key = line.slice(0, at)
                   const value = line.slice(at + 2)
-                  const on = key !== "cache" && key !== "message" && value !== "off" && !value.startsWith("off")
+                  const on = key !== "cache" && key !== "message" && key !== "thinking" && value !== "off" && !value.startsWith("off")
                   const err = value.includes("ERR")
+                  const orange = key === "thinking"
                   if (key === "echo") {
                     const [first, ...rest] = value.split("\n")
                     return (
@@ -243,7 +257,7 @@ export default {
                     <box flexDirection="row" gap={1} minWidth={0}>
                       <text
                         flexShrink={0}
-                        style={{ fg: on ? theme.text.feedback.success.base : err ? theme.text.feedback.error.base : theme.text.muted }}
+                        style={{ fg: orange ? "#FFA500" : on ? theme.text.feedback.success.base : err ? theme.text.feedback.error.base : theme.text.muted }}
                       >
                         {key === "cache" ? "○" : "•"}
                       </text>
@@ -251,7 +265,7 @@ export default {
                         <b>{key}</b>
                       </text>
                       <text
-                        fg={err ? theme.text.feedback.error.base : theme.text.muted}
+                        fg={orange ? "#FFA500" : err ? theme.text.feedback.error.base : theme.text.muted}
                         wrapMode="none"
                         flexGrow={1}
                         flexShrink={1}
@@ -437,6 +451,7 @@ export default {
       clearInterval(timer)
       unwatchFile(statusFile, readStatus)
       unwatchFile(verifierFile, readVerifier)
+      unwatchFile(adaptiveFile, readAdaptive)
       unwatchFile(probeStatusFile, readProbe)
       stop()
     }
