@@ -42,6 +42,6 @@ export async function greenLight(ctx: any, options: GreenLightOptions) {
     if (test.test(tail)) return
     event.effect = "deny"
     event.message = `Green light is on: tools run only when the user's message ends with a green-light word (${list.join(", ")}). Ask the user to approve, or answer without tools.`
-    log(`greenlight: denied action=${event.action} session=${String(event.sessionID)} tail=${JSON.stringify(tail)}`)
+    log(`greenlight: denied action=${event.action} session=${String(event.sessionID)} tail=${JSON.stringify(tail)}`, event.agent)
   })
 }

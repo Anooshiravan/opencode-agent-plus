@@ -61,14 +61,13 @@ export async function clockwork(ctx: any, { settings }: { settings: (agent: stri
     const last = realUserTexts(event.messages).pop() ?? ""
     if (sent.has(last)) return
     const sessionID = String(event.sessionID)
-    if (stopped.delete(sessionID)) log(`clockwork: restarted by user message session=${sessionID}`)
+    if (stopped.delete(sessionID)) log(`clockwork: restarted by user message session=${sessionID}`, event.agent)
     wrapped.delete(sessionID)
     turns.delete(sessionID)
   })
 
   // After each finished turn, ask the endpoint for a fresh nudge and send it.
   const controller = new AbortController()
-  log(`clockwork: listener started`)
   void (async () => {
     for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
       if (event.id === shared.lastEvent) continue
@@ -88,20 +87,20 @@ export async function clockwork(ctx: any, { settings }: { settings: (agent: stri
         // Empty reply means no verdict, so retry once.
         let verdict: unknown = (await ctx.session.generate({ sessionID, prompt: JUDGE_META })).text
         if (!String(verdict).trim()) {
-          log(`clockwork: judge empty, retrying session=${sessionID}`)
+          log(`clockwork: judge empty, retrying session=${sessionID}`, session.agent)
           verdict = (await ctx.session.generate({ sessionID, prompt: JUDGE_META })).text
         }
-        log(`clockwork: judge session=${sessionID} reply=${String(verdict).trim()}`)
+        log(`clockwork: judge session=${sessionID} reply=${String(verdict).trim()}`, session.agent)
         if (/\bDONE\b/i.test(String(verdict))) {
           if (!wrapped.has(sessionID)) {
             wrapped.add(sessionID)
-            log(`clockwork: wrap-up session=${sessionID}`)
+            log(`clockwork: wrap-up session=${sessionID}`, session.agent)
             sent.add(WRAPUP)
             await ctx.session.prompt({ sessionID, text: WRAPUP, delivery: "steer" })
             continue
           }
           stopped.add(sessionID)
-          log(`clockwork: finished session=${sessionID} verdict=${String(verdict).trim()}`)
+          log(`clockwork: finished session=${sessionID} verdict=${String(verdict).trim()}`, session.agent)
           sent.add(COMPLETED)
           await ctx.session.prompt({ sessionID, text: COMPLETED, delivery: "steer" })
           continue
@@ -116,14 +115,14 @@ export async function clockwork(ctx: any, { settings }: { settings: (agent: stri
         const { text: next } = await ctx.session.generate({ sessionID, prompt: checkPlan ? PLAN_META : META })
         const text = String(next).trim() || FALLBACK
 
-        log(`clockwork: continuing session=${sessionID} text=${text}`)
+        log(`clockwork: continuing session=${sessionID} text=${text}`, session.agent)
         sent.add(text)
         await ctx.session.prompt({ sessionID, text, delivery: "steer" })
       } catch (error) {
-        log(`clockwork: prompt failed session=${sessionID} error=${String(error)}`)
+        log(`clockwork: prompt failed session=${sessionID} error=${String(error)}`, session.agent)
       }
     }
-  })().catch((error) => log(`clockwork: listener died error=${String(error)}`))
+  })().catch(() => {})
 
   return () => controller.abort()
 }

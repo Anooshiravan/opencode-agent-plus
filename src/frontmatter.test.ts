@@ -23,3 +23,8 @@ test("reports misspelled keys and wrong values", async () => {
   expect(found).toContain("temprature → temperature")
   expect(found).toContain("greenlight: must be on or off")
 })
+
+test("debug is a known on/off key", async () => {
+  expect(await problems({ debug: "maybe" })).toContain("debug: must be on or off")
+  expect(await problems({ debug: "on", debbug: "on" })).toContain("debbug → debug")
+})

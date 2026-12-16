@@ -1,19 +1,27 @@
 // The plugin's single log function. Lines are appended to `debug.log`
-// next to the plugin's folder. Debug lines are on only while a `debug`
-// file exists in the plugin's folder (touch/rm, no restart needed).
+// next to the plugin's folder, but only for agents with `debug: on` in
+// their frontmatter. The set of debug agents is updated whenever agent
+// settings are read (server and TUI halves).
 import path from "node:path"
 import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 
 export const folder = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
-const marker = path.join(folder, "debug")
 const file = path.join(folder, "debug.log")
 const MAX_BYTES = 500_000 // cheap size check per line; on pass, rewrite with the last KEEP_LINES
 const KEEP_LINES = 2000
 const MAX_LINE = 2_000 // truncate long lines (e.g. full request bodies) so the log stays small
 
-export function log(line: string) {
-  if (!existsSync(marker)) return
+// Agents with `debug: on`; updated by setDebug whenever their settings are read.
+const debugAgents = new Set<string>()
+
+export function setDebug(agent: string, on: boolean) {
+  if (on) debugAgents.add(agent)
+  else debugAgents.delete(agent)
+}
+
+export function log(line: string, agent?: string) {
+  if (!agent || !debugAgents.has(agent)) return
   try {
     if (existsSync(file) && statSync(file).size > MAX_BYTES) {
       const lines = readFileSync(file, "utf8").split("\n")

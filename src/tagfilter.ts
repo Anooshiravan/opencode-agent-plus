@@ -71,7 +71,7 @@ function filter(text: string): { out: string; rest: string; messageChanged: bool
   }
 }
 
-export function filterResponse(response: Response): Response {
+export function filterResponse(response: Response, agent?: string): Response {
   if (!response.body) return response
   const decoder = new TextDecoder()
   const encoder = new TextEncoder()
@@ -94,7 +94,7 @@ export function filterResponse(response: Response): Response {
       if (messageChanged) {
         const note = `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: NOTE } }] })}\n\n`
         controller.enqueue(encoder.encode(note))
-        log("tag_filter: note appended")
+        log("tag_filter: note appended", agent)
       }
     },
   })
@@ -110,7 +110,7 @@ export function tagFilter(ctx: any, options: TagFilterOptions) {
   return ctx.session.hook("http.response", async (event: any) => {
     const { keys } = await options.settings(event.agent)
     if (keys.tag_filter !== "on") return
-    log(`tag_filter: http.response fired session=${event.sessionID} agent=${event.agent}`)
-    event.response = filterResponse(event.response)
+    log(`tag_filter: http.response fired session=${event.sessionID} agent=${event.agent}`, event.agent)
+    event.response = filterResponse(event.response, event.agent)
   })
 }

@@ -103,16 +103,16 @@ const SHORT_PARAMS: Record<string, Record<string, string>> = {
 // Swap in the short descriptions for the tools listed above.
 export async function shortToolsDescription(event: any, opts: { settings: (agent: string) => Promise<{ keys: Record<string, string> }> }) {
   const { keys } = await opts.settings(event.agent)
-  log(`shrink_tools: enter agent=${event.agent} on=${keys.shrink_tools} tools=${Object.keys(event.tools ?? {}).length}`)
+  log(`shrink_tools: enter agent=${event.agent} on=${keys.shrink_tools} tools=${Object.keys(event.tools ?? {}).length}`, event.agent)
   if (keys.shrink_tools !== "on") return
   for (const [name, description] of Object.entries(SHORT)) {
     const tool = event.tools[name]
     if (!tool) {
-      log(`shrink_tools: tool not sent to model, key does nothing: ${name}`)
+      log(`shrink_tools: tool not sent to model, key does nothing: ${name}`, event.agent)
       continue
     }
     tool.description = description
-    if (name === "shell") log(`shrink_tools: shell desc len=${tool.description.length} props=${JSON.stringify(Object.keys(tool.input?.properties ?? {}))} firstParamDesc=${JSON.stringify(tool.input?.properties?.command?.description ?? null)}`)
+    if (name === "shell") log(`shrink_tools: shell desc len=${tool.description.length} props=${JSON.stringify(Object.keys(tool.input?.properties ?? {}))} firstParamDesc=${JSON.stringify(tool.input?.properties?.command?.description ?? null)}`, event.agent)
     const shortParams = SHORT_PARAMS[name]
     const props = tool.input?.properties
     if (shortParams && props) {

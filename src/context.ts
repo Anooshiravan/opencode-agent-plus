@@ -44,6 +44,6 @@ export function realUserTexts(messages: any[]): string[] {
 }
 
 // The reminder text for a request: the agent file's `reminder:`, or off ("").
-export async function reminderText(keys: Record<string, string>) {
-  return resolveReminder(keys.reminder) ?? ""
+export async function reminderText(keys: Record<string, string>, agent?: string) {
+  return resolveReminder(keys.reminder, agent) ?? ""
 }

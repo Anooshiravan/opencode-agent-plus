@@ -40,6 +40,6 @@ export async function maxToolRepeat(ctx: any, options: RepetitionOptions) {
     streaks.set(key, { call, count: 0 })
     event.effect = "deny"
     event.message = `You already used '${event.action}' the same way ${max} times in a row in this message. You are probably stuck in a doom loop. Try something else or report the issue to the user.`
-    log(`repetition: tool denied action=${event.action} session=${key} count=${count} max=${max}`)
+    log(`repetition: tool denied action=${event.action} session=${key} count=${count} max=${max}`, event.agent)
   })
 }

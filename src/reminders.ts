@@ -21,11 +21,11 @@ export const reminderNames = Object.keys(REMINDERS).filter((k) => k !== "off")
 
 // Resolves one `reminder:` value to its text ("" = off).
 // Returns null when the value is not set, so the caller reads the next source.
-export function resolveReminder(value: string | undefined) {
+export function resolveReminder(value: string | undefined, agent?: string) {
   const text = value?.trim() ?? ""
   if (!text) return null
   if (text in REMINDERS) return REMINDERS[text]
   if (text.split(/\s+/).length > 3) return text
-  log(`reminders: unknown value=${text} -> off`)
+  log(`reminders: unknown value=${text} -> off`, agent)
   return ""
 }

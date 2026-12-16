@@ -25,6 +25,17 @@ export const THINKING_BUDGET_NAMES = [
   { key: "thinking_token_budget", build: (n: number) => ({ thinking_token_budget: n }) },
   { key: "thinking_budget", build: (n: number) => ({ thinking_budget: n }) },
 ]
+// Body pieces that mean "thinking off", per engine dialect (verified):
+// - chat_template_kwargs.enable_thinking: vLLM/SGLang/llama.cpp, Qwen3 family
+//   (https://docs.sglang.io, llama.cpp PR #13196)
+// - chat_template_kwargs.thinking: DeepSeek-V3.1 hybrid (SGLang docs)
+// - enable_thinking top-level: Alibaba Cloud Model Studio (extra_body)
+export const THINKING_OFF_NAMES = [
+  { key: "chat_template_kwargs.enable_thinking", build: () => ({ chat_template_kwargs: { enable_thinking: false } }) },
+  { key: "chat_template_kwargs.thinking", build: () => ({ chat_template_kwargs: { thinking: false } }) },
+  { key: "enable_thinking", build: () => ({ enable_thinking: false }) },
+]
+
 const WHOLE_NUMBERS = ["max_completion_tokens", "reasoning_budget_tokens", "thinking_token_budget"]
 // Safe value ranges for the sampling settings.
 const RANGES: Record<string, [number, number]> = {
@@ -49,7 +60,7 @@ const OPENCODE_KEYS = [
   "disabled",
   "request",
 ]
-const KNOWN = new Set([...OPENCODE_KEYS, "reminder", "greenlight", "greenlight_words", "automode", "pondering", "tag_filter", "clockwork", "verifier", "verifier_every", "shrink_tools", "setting_panel", "max_tool_repeat", "adaptive_thinking", "echo", ...BODY, ...TEMPLATE_KWARGS])
+const KNOWN = new Set([...OPENCODE_KEYS, "reminder", "greenlight", "greenlight_words", "automode", "pondering", "tag_filter", "clockwork", "verifier", "verifier_every", "shrink_tools", "setting_panel", "max_tool_repeat", "adaptive_thinking", "debug", ...BODY, ...TEMPLATE_KWARGS])
 
 export const read = (file: string) => readFile(file, "utf8").catch(() => "")
 
@@ -122,7 +133,7 @@ const SETTING_ORDER = [
   "thinking_token_budget",
   "temperature",
   "setting_panel",
-  "echo",
+  "debug",
 ]
 
 // Groups top-level key lines (with their block continuations) and returns
@@ -230,7 +241,7 @@ export function requestValue(key: string, value: string): { value: number | bool
 
 // Everything wrong in an agent file: misspelled keys and wrong values.
 export async function problems(keys: Record<string, string>) {
-  const ON_OFF = ["greenlight", "automode", "pondering", "tag_filter", "clockwork", "shrink_tools", "setting_panel", "adaptive_thinking", "echo"]
+  const ON_OFF = ["greenlight", "automode", "pondering", "tag_filter", "clockwork", "shrink_tools", "setting_panel", "adaptive_thinking", "debug"]
   const flags = ON_OFF.flatMap((k) => (keys[k] && !["on", "off"].includes(keys[k]) ? [`${k}: must be on or off`] : []))
   const toolRepeat =
     keys.max_tool_repeat && !/^\d+$/.test(keys.max_tool_repeat) ? ["max_tool_repeat: must be a whole number"] : []

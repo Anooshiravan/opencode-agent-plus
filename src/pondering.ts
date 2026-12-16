@@ -56,8 +56,11 @@ export async function pondering(ctx: any, { settings }: { settings: (agent: stri
   const busy = shared.busy as Set<string> // a ponder is running for this session
   const ready = shared.ready as Map<string, string> // shared: any copy's hook can inject the note
 
+  // Session -> agent, filled by the context hook, for logging events that
+  // arrive before the session is fetched.
+  const agents = new Map<string, string>()
+
   const controller = new AbortController()
-  log(`pondering: listener started`)
   void (async () => {
     // Events arrive as { type, data: {...} }; the session ID is in data.
     // session.idle is never emitted by the server; the real "run finished"
@@ -72,10 +75,10 @@ export async function pondering(ctx: any, { settings }: { settings: (agent: stri
         // The NOTE we sent via session.generate arrives as a user message.
         // Ignore it so it does not clear `done` and re-arm pondering.
         if (event.data?.item?.payload?.text === NOTE || event.data?.item?.payload?.text === PREDICT_NOTE) {
-          log(`pondering: swallowed own NOTE session=${sessionID}`)
+          log(`pondering: swallowed own NOTE session=${sessionID}`, agents.get(sessionID))
           continue
         }
-        log(`pondering: enqueued session=${sessionID}`)
+        log(`pondering: enqueued session=${sessionID}`, agents.get(sessionID))
         // Promote the hidden pending predictions to visible now that the user has typed.
         try {
           const map = JSON.parse(readFileSync(statusFile, "utf8")) as Record<string, any>
@@ -90,7 +93,7 @@ export async function pondering(ctx: any, { settings }: { settings: (agent: stri
         continue
       }
       if (event.type !== "session.execution.succeeded") continue
-      log(`pondering: event type=${event.type} session=${sessionID}`)
+      log(`pondering: event type=${event.type} session=${sessionID}`, agents.get(sessionID))
       if (!sessionID || busy.has(sessionID)) continue
       busy.add(sessionID) // claim now, before any await, so the other copies skip
       try {
@@ -100,7 +103,7 @@ export async function pondering(ctx: any, { settings }: { settings: (agent: stri
           busy.delete(sessionID)
           continue
         }
-        log(`pondering: start session=${sessionID} agent=${session.agent}`)
+        log(`pondering: start session=${sessionID} agent=${session.agent}`, session.agent)
         setStatus(sessionID, "busy")
         // Blind test: predict the user's next question (top 3), stored hidden until they type.
         try {
@@ -112,9 +115,9 @@ export async function pondering(ctx: any, { settings }: { settings: (agent: stri
             .filter(Boolean)
             .slice(0, 3)
           updateStatus(sessionID, { pending: predictions })
-          log(`pondering: predicted session=${sessionID} count=${predictions.length}`)
+          log(`pondering: predicted session=${sessionID} count=${predictions.length}`, session.agent)
         } catch (error) {
-          log(`pondering: predict failed session=${sessionID} error=${String(error)}`)
+          log(`pondering: predict failed session=${sessionID} error=${String(error)}`, session.agent)
         }
         // The ponder itself: think ahead, store the note for the next real turn.
         try {
@@ -122,26 +125,27 @@ export async function pondering(ctx: any, { settings }: { settings: (agent: stri
           const note = String(ponder).trim()
           if (note && !/^skip\b/i.test(note)) {
             ready.set(sessionID, note)
-            log(`pondering: pondered session=${sessionID} len=${note.length}`)
+            log(`pondering: pondered session=${sessionID} len=${note.length}`, session.agent)
           } else {
-            log(`pondering: ponder skipped session=${sessionID}`)
+            log(`pondering: ponder skipped session=${sessionID}`, session.agent)
           }
         } catch (error) {
-          log(`pondering: ponder failed session=${sessionID} error=${String(error)}`)
+          log(`pondering: ponder failed session=${sessionID} error=${String(error)}`, session.agent)
         }
         setStatus(sessionID, "idle")
         busy.delete(sessionID)
       } catch (error) {
         setStatus(sessionID, "idle")
         busy.delete(sessionID)
-        log(`pondering: failed session=${sessionID} error=${String(error)}`)
+        log(`pondering: failed session=${sessionID} error=${String(error)}`, session.agent)
       }
     }
-  })().catch((error) => log(`pondering: listener died error=${String(error)}`))
+  })().catch(() => {})
 
   // Inject the stored pondering into the next real model request of the session
   // (generate uses its own hook, so this only runs for real turns).
   await ctx.session.hook("context", async (event: any) => {
+    agents.set(String(event.sessionID), String(event.agent))
     const text = ready.get(event.sessionID)
     if (!text) return
     ready.delete(event.sessionID)

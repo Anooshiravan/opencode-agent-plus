@@ -9,7 +9,7 @@
 // one atomically renames the file (claim) and only it answers.
 import path from "node:path"
 import { watchFile, unwatchFile, readFileSync, writeFileSync, renameSync, existsSync, rmSync, readdirSync, statSync } from "node:fs"
-import { THINKING_BUDGET_NAMES } from "./frontmatter"
+import { THINKING_BUDGET_NAMES, THINKING_OFF_NAMES } from "./frontmatter"
 import { folder, log } from "./log"
 
 const requestFile = path.join(folder, "probe.request")
@@ -26,6 +26,13 @@ const endpoints = new Map<string, Endpoint>()
 const probed = new Map<string, string[]>()
 // Accepted thinking-budget request names per model, from the last probe.
 const budgets = new Map<string, string[]>()
+// Which "thinking off" request name actually stops thinking on this model,
+// from the probe. Undefined = unknown.
+const thinkingOff = new Map<string, string>()
+
+export function thinkingOffName(model: string): string | undefined {
+  return thinkingOff.get(model) ?? thinkingOff.get(bareModel(model))
+}
 
 // The thinking-budget request names the server accepted, or undefined when unknown.
 // In-memory only: the plugin keeps no state across restarts, so the probe runs fresh.
@@ -43,7 +50,7 @@ export function supportedLevels(model: string): string[] | undefined {
 // Probe a model's accepted reasoning_effort levels using its captured endpoint.
 // Called when adaptive_thinking or reasoning_effort needs the set but no probe result exists yet.
 const probingLevels = new Map<string, Promise<string[]>>()
-export function ensureLevelsProbe(model: string): Promise<string[]> {
+export function ensureLevelsProbe(model: string, agent?: string): Promise<string[]> {
   const key = bareModel(model)
   const cached = probed.get(model) ?? probed.get(key)
   if (cached) return Promise.resolve(cached)
@@ -51,7 +58,7 @@ export function ensureLevelsProbe(model: string): Promise<string[]> {
   if (running) return running
   const endpoint = endpoints.get(model) ?? endpoints.get(key)
   if (!endpoint) return Promise.resolve([])
-  const p = probeEndpoint(endpoint, model)
+  const p = probeEndpoint(endpoint, model, agent)
     .then((levels) => {
       if (levels?.length) probed.set(model, levels)
       return levels ?? []
@@ -65,7 +72,7 @@ export function ensureLevelsProbe(model: string): Promise<string[]> {
 // Auto-probe a model's accepted budget names using the endpoint captured from its requests.
 // Called when a budgeted request arrives with no probe result yet (e.g. right after a restart).
 const probing = new Map<string, Promise<string[]>>()
-export function ensureBudgetProbe(model: string): Promise<string[]> {
+export function ensureBudgetProbe(model: string, agent?: string): Promise<string[]> {
   const key = bareModel(model)
   const running = probing.get(key)
   if (running) return running
@@ -73,7 +80,7 @@ export function ensureBudgetProbe(model: string): Promise<string[]> {
   if (!endpoint) return Promise.resolve([])
   // Keep the in-flight entry until after it settles (the delete runs in a
   // later microtask), so callers that arrive during the probe share this one.
-  const p = probeBudgets(endpoint, model)
+  const p = probeBudgets(endpoint, model, agent)
     .then((names) => {
       if (names.length) budgets.set(model, names)
       return names
@@ -89,7 +96,7 @@ function modelKeys(ref: any): string[] {
   return [modelID, ref?.providerID && modelID ? `${ref.providerID}/${modelID}` : ""].filter(Boolean)
 }
 
-async function probeEndpoint(endpoint: Endpoint, model: string): Promise<string[] | null> {
+async function probeEndpoint(endpoint: Endpoint, model: string, agent?: string): Promise<string[] | null> {
   const root = (() => {
     try {
       return new URL(endpoint.url).origin
@@ -101,13 +108,13 @@ async function probeEndpoint(endpoint: Endpoint, model: string): Promise<string[
     // llama.cpp: exact answer in one request.
     try {
       const res = await fetch(`${root}/props`, { signal: AbortSignal.timeout(3000) })
-      log(`probe: /props -> HTTP ${res.status}`)
+      log(`probe: /props -> HTTP ${res.status}`, agent)
       if (res.ok) {
         const levels = (await res.json())?.chat_template_caps?.reasoning_effort_levels
         if (Array.isArray(levels) && levels.length) return CANDIDATES.filter((c) => levels.includes(c))
       }
     } catch (e) {
-      log(`probe: /props error ${String(e)}`)
+      log(`probe: /props error ${String(e)}`, agent)
     }
   }
   // Fallback: one tiny request per candidate, in parallel; only an error naming reasoning_effort counts as a rejection.
@@ -123,10 +130,10 @@ async function probeEndpoint(endpoint: Endpoint, model: string): Promise<string[
         })
         if (res.ok) return level
         const text = await res.text().catch(() => "")
-        log(`probe: ${level} -> HTTP ${res.status} ${text.slice(0, 200).replace(/\s+/g, " ")}`)
+        log(`probe: ${level} -> HTTP ${res.status} ${text.slice(0, 200).replace(/\s+/g, " ")}`, agent)
         return /reasoning/i.test(text) ? null : level // an error about something else proves nothing
       } catch (e) {
-        log(`probe: ${level} fetch error ${String(e)}`)
+        log(`probe: ${level} fetch error ${String(e)}`, agent)
         return level // connection trouble proves nothing
       }
     }),
@@ -139,7 +146,7 @@ async function probeEndpoint(endpoint: Endpoint, model: string): Promise<string[
 // A name is accepted if the server clearly cuts thinking with it (under half
 // the baseline), even if it overshoots the exact number.
 const BUDGET_PROBE_TOKENS = 20
-async function probeBudgets(endpoint: Endpoint, model: string): Promise<string[]> {
+async function probeBudgets(endpoint: Endpoint, model: string, agent?: string): Promise<string[]> {
   const modelID = model.includes("/") ? model.slice(model.lastIndexOf("/") + 1) : model
   const ask = async (extra: Record<string, any>): Promise<number | null> => {
     try {
@@ -171,13 +178,56 @@ async function probeBudgets(endpoint: Endpoint, model: string): Promise<string[]
   return THINKING_BUDGET_NAMES.filter((name, i) => {
     const reasoning = reasonings[i]
     if (reasoning === null) {
-      log(`probe: budget ${name.key} failed`)
+      log(`probe: budget ${name.key} failed`, agent)
       return false
     }
     if (reasoning <= BUDGET_PROBE_TOKENS * 2) return true
-    log(`probe: budget ${name.key} ignored: reasoning_tokens=${reasoning}, budget=${BUDGET_PROBE_TOKENS}`)
+    log(`probe: budget ${name.key} ignored: reasoning_tokens=${reasoning}, budget=${BUDGET_PROBE_TOKENS}`, agent)
     return false
   }).map((name) => name.key)
+}
+
+// Which "thinking off" request name really stops thinking on this server?
+// Baseline request (thinking expected), then one per candidate name, all at
+// once. A name works when reasoning tokens drop to near zero. Returns the
+// first working name, or null when none worked or the probe failed.
+async function probeThinkingOff(endpoint: Endpoint, model: string, agent?: string): Promise<string | null> {
+  const modelID = model.includes("/") ? model.slice(model.lastIndexOf("/") + 1) : model
+  const ask = async (extra: Record<string, any>): Promise<number | null> => {
+    try {
+      const res = await fetch(endpoint.url, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...endpoint.headers },
+        body: JSON.stringify({
+          model: modelID,
+          messages: [{ role: "user", content: "What is 17*23? Think carefully." }],
+          max_tokens: 400,
+          ...extra,
+        }),
+        signal: AbortSignal.timeout(30000),
+      })
+      if (!res.ok) return null
+      const j: any = await res.json().catch(() => null)
+      const r = j?.usage?.completion_tokens_details?.reasoning_tokens
+      return typeof r === "number" ? r : null
+    } catch {
+      return null
+    }
+  }
+  const [baseline, ...offs] = await Promise.all([
+    ask({}),
+    ...THINKING_OFF_NAMES.map((n) => ask(n.build())),
+  ])
+  if (baseline === null || baseline <= 20) {
+    log(`probe: thinking_off baseline unusable (${baseline})`, agent)
+    return null
+  }
+  for (let i = 0; i < THINKING_OFF_NAMES.length; i++) {
+    const r = offs[i]
+    log(`probe: thinking_off ${THINKING_OFF_NAMES[i].key} reasoning_tokens=${r} (baseline ${baseline})`, agent)
+    if (r !== null && r <= 20) return THINKING_OFF_NAMES[i].key
+  }
+  return null
 }
 
 export async function probe(ctx: any) {
@@ -210,9 +260,9 @@ export async function probe(ctx: any) {
       } catch {
         summary = `unparseable body, len=${body.length}`
       }
-      log(`probe: outbound body: ${summary}`)
+      log(`probe: outbound body: ${summary}`, event.agent)
     } catch (e) {
-      log(`probe: outbound body unreadable ${String(e)}`)
+      log(`probe: outbound body unreadable ${String(e)}`, event.agent)
     }
   })
   // Restore persisted endpoints (this process may not have seen a request for this model yet).
@@ -251,36 +301,43 @@ export async function probe(ctx: any) {
     }
     if (!body?.model) return
     const model = String(body.model)
+    const agent = body.agent ? String(body.agent) : undefined
     const write = (result: { model: string; levels?: string[]; budgets?: string[]; note?: string }) => {
       try {
         writeFileSync(statusFile, JSON.stringify({ ...result, at: Date.now() }))
       } catch {}
     }
-    if (probed.has(model) && budgets.has(model)) {
-      write({ model, levels: probed.get(model)!, budgets: budgets.get(model)! })
+    if (probed.has(model) && budgets.has(model) && thinkingOff.has(model)) {
+      write({ model, levels: probed.get(model)!, budgets: budgets.get(model)!, thinking_off: thinkingOff.get(model)! })
       return
     }
     const endpoint = endpoints.get(model) ?? endpoints.get(model.slice(model.lastIndexOf("/") + 1))
     if (!endpoint) {
-      log(`probe: no endpoint for ${model}; have [${[...endpoints.keys()].join(", ")}]`)
+      log(`probe: no endpoint for ${model}; have [${[...endpoints.keys()].join(", ")}]`, agent)
       write({ model, note: "no request to this model yet — send one message first" })
       return
     }
-    log(`probe: start model=${model} url=${endpoint.url}`)
-    const [levels, acceptedBudgets] = await Promise.all([
-      probeEndpoint(endpoint, model).catch((e) => {
-        log(`probe: probe threw ${String(e?.stack ?? e)}`)
+    log(`probe: start model=${model} url=${endpoint.url}`, agent)
+    const [levels, acceptedBudgets, offWorks] = await Promise.all([
+      probeEndpoint(endpoint, model, agent).catch((e) => {
+        log(`probe: probe threw ${String(e?.stack ?? e)}`, agent)
         return null
       }),
-      probeBudgets(endpoint, model).catch((e) => {
-        log(`probe: budget probe threw ${String(e?.stack ?? e)}`)
+      probeBudgets(endpoint, model, agent).catch((e) => {
+        log(`probe: budget probe threw ${String(e?.stack ?? e)}`, agent)
         return [] as string[]
+      }),
+      probeThinkingOff(endpoint, model, agent).catch((e) => {
+        log(`probe: thinking_off probe threw ${String(e?.stack ?? e)}`, agent)
+        return null
       }),
     ])
     if (levels) probed.set(model, levels) // cache successes only, so a failure retries next time
     if (acceptedBudgets.length) budgets.set(model, acceptedBudgets)
-    log(`probe: done model=${model} levels=${levels ? levels.join(",") : "null"} budgets=${acceptedBudgets.join(",")}`)
-    if (levels || acceptedBudgets.length) write({ model, ...(levels ? { levels } : {}), budgets: acceptedBudgets })
+    if (offWorks !== null) thinkingOff.set(model, offWorks)
+    log(`probe: done model=${model} levels=${levels ? levels.join(",") : "null"} budgets=${acceptedBudgets.join(",")} thinking_off=${offWorks}`, agent)
+    if (levels || acceptedBudgets.length || offWorks !== null)
+      write({ model, ...(levels ? { levels } : {}), budgets: acceptedBudgets, ...(offWorks !== null ? { thinking_off: offWorks } : {}) })
     else write({ model, note: "probe failed" })
   }
   watchFile(requestFile, { interval: 200 }, () => void onRequest())

@@ -30,7 +30,7 @@ export async function httpRequest(event: any, options: HttpRequestOptions) {
           if (!names.includes(name.key)) continue
           Object.assign(extra, name.build(result.value as number) as any)
         }
-      } else log(`httprequest: ${THINKING_BUDGET_KEY} set but no probe result for model=${options.model ?? "?"}; not sent`)
+      } else log(`httprequest: ${THINKING_BUDGET_KEY} set but no probe result for model=${options.model ?? "?"}; not sent`, event.agent)
     }
   }
   const kwargs: Record<string, boolean> = {}
@@ -50,7 +50,7 @@ export async function httpRequest(event: any, options: HttpRequestOptions) {
   const nested = Object.keys(provider).length
     ? { [providerName]: { ...provider }, openaiCompatible: { ...provider }, openai: { ...provider } }
     : {}
-  log(`httprequest: agent=${event.agent} extra=${JSON.stringify(extra)}`)
+  log(`httprequest: agent=${event.agent} extra=${JSON.stringify(extra)}`, event.agent)
   event.options = { ...event.options, ...flat, ...nested }
 }
 
@@ -62,30 +62,30 @@ export function budgetInject(ctx: any, options: HttpRequestOptions) {
     if (!url || !url.includes("/chat/completions")) return
     const { keys } = await options.settings(event.agent)
     if (!(THINKING_BUDGET_KEY in keys)) {
-      log(`httprequest: inject skip agent=${event.agent} no ${THINKING_BUDGET_KEY} in keys [${Object.keys(keys).join(",")}]`)
+      log(`httprequest: inject skip agent=${event.agent} no ${THINKING_BUDGET_KEY} in keys [${Object.keys(keys).join(",")}]`, event.agent)
       return
     }
     const result = requestValue(THINKING_BUDGET_KEY, keys[THINKING_BUDGET_KEY])
     if (!("value" in result)) {
-      log(`httprequest: inject skip requestValue no value agent=${event.agent} raw=${JSON.stringify(keys[THINKING_BUDGET_KEY])}`)
+      log(`httprequest: inject skip requestValue no value agent=${event.agent} raw=${JSON.stringify(keys[THINKING_BUDGET_KEY])}`, event.agent)
       return
     }
     const modelID = String(event.model?.modelID ?? event.model?.id ?? "")
     const model = String(event.model?.providerID && modelID ? `${event.model.providerID}/${modelID}` : modelID)
     let names = budgetNames(model)
     if (!names?.length) {
-      log(`httprequest: probing budgets for model=${model}`)
-      names = await ensureBudgetProbe(model)
+      log(`httprequest: probing budgets for model=${model}`, event.agent)
+      names = await ensureBudgetProbe(model, event.agent)
     }
     if (!names?.length) {
-      log(`httprequest: inject skip no probe names for model=${model}`)
+      log(`httprequest: inject skip no probe names for model=${model}`, event.agent)
       return
     }
     let j: any
     try {
       j = JSON.parse(await event.request.clone().text())
     } catch (e) {
-      log(`httprequest: inject skip body parse failed agent=${event.agent}: ${e}`)
+      log(`httprequest: inject skip body parse failed agent=${event.agent}: ${e}`, event.agent)
       return
     }
     let changed = false
@@ -98,11 +98,11 @@ export function budgetInject(ctx: any, options: HttpRequestOptions) {
       }
     }
     if (!changed) {
-      log(`httprequest: inject skip no name applied agent=${event.agent} model=${model} names=${JSON.stringify(names)}`)
+      log(`httprequest: inject skip no name applied agent=${event.agent} model=${model} names=${JSON.stringify(names)}`, event.agent)
       return
     }
     const out = JSON.stringify(j)
     event.request = new Request(url, { method: event.request.method, headers: event.request.headers, body: out })
-    log(`httprequest: injected ${THINKING_BUDGET_KEY}=${result.value} for agent=${event.agent}; full body: ${out}`)
+    log(`httprequest: injected ${THINKING_BUDGET_KEY}=${result.value} for agent=${event.agent}; full body: ${out}`, event.agent)
   })
 }

@@ -137,7 +137,7 @@ export async function autoMode(ctx: any, options: AutoModeOptions) {
     if ((blocks.get(sessionID) ?? 0) >= 3) return
     try {
       const prompt = judgePrompt(userTexts.get(sessionID) ?? [], toolCalls.get(sessionID) ?? [], event.action, event.resources ?? [])
-      log(`automode: judge prompt session=${sessionID} prompt=${JSON.stringify(prompt)}`)
+      log(`automode: judge prompt session=${sessionID} prompt=${JSON.stringify(prompt)}`, event.agent)
       let answer: string
       if (options.judge) {
         answer = await options.judge(prompt)
@@ -149,7 +149,7 @@ export async function autoMode(ctx: any, options: AutoModeOptions) {
           (await ctx.experimental.generate.text({ model: { providerID: m.providerID ?? "", id: m.modelID ?? m.id ?? "" }, prompt })).text,
         ).trim()
       }
-      log(`automode: judge result session=${sessionID} text=${JSON.stringify(String(answer).slice(0, 200))}`)
+      log(`automode: judge result session=${sessionID} text=${JSON.stringify(String(answer).slice(0, 200))}`, event.agent)
       // Live echo line: the TUI sidebar shows the last judge answer per session.
       try {
         const file = path.join(folder, "automode.status")
@@ -161,7 +161,7 @@ export async function autoMode(ctx: any, options: AutoModeOptions) {
         if (text) all[sessionID] = { text: text.slice(0, 300), at: new Date().toTimeString().slice(0, 8) }
         writeFileSync(file, JSON.stringify(all))
       } catch (e) {
-        log(`automode: status write failed error=${String(e)}`)
+        log(`automode: status write failed error=${String(e)}`, event.agent)
       }
       let verdict: { allow?: boolean; reason?: string } | undefined
       try {
@@ -169,15 +169,15 @@ export async function autoMode(ctx: any, options: AutoModeOptions) {
         const match = raw.match(/\{[\s\S]*?\}/)
         if (match) verdict = JSON.parse(match[0])
       } catch {
-        log(`automode: bad verdict session=${sessionID} answer=${String(answer).slice(0, 200)}`)
+        log(`automode: bad verdict session=${sessionID} answer=${String(answer).slice(0, 200)}`, event.agent)
       }
       if (!verdict || typeof verdict.allow !== "boolean") {
         // No real verdict (empty or garbage answer): escalate to the user.
-        log(`automode: no verdict session=${sessionID}`)
+        log(`automode: no verdict session=${sessionID}`, event.agent)
         return
       }
       const allowed = verdict.allow === true
-      log(`automode: allow=${allowed} action=${event.action} session=${sessionID}`)
+      log(`automode: allow=${allowed} action=${event.action} session=${sessionID}`, event.agent)
       if (allowed) {
         blocks.delete(sessionID)
         event.effect = "allow" // run it; no prompt to the user
@@ -187,15 +187,15 @@ export async function autoMode(ctx: any, options: AutoModeOptions) {
       // user is attending, so a deny just escalates to them (leave it as "ask").
       const unattended = keys.clockwork === "on" || (await goalActive(ctx, sessionID))
       if (!unattended) {
-        log(`automode: escalating to user session=${sessionID}`)
+        log(`automode: escalating to user session=${sessionID}`, event.agent)
         return
       }
       event.effect = "deny"
       event.message = `That ${event.action} call was blocked by the safety check. ${verdict.reason || "It looks destructive or irreversible."} Do not repeat it — find a safer way, or explain to the user what you tried to do, and why it is blocked.`
       blocks.set(sessionID, (blocks.get(sessionID) ?? 0) + 1)
-      log(`automode: blocked session=${sessionID} reason=${JSON.stringify(String(verdict.reason ?? "").slice(0, 120))}`)
+      log(`automode: blocked session=${sessionID} reason=${JSON.stringify(String(verdict.reason ?? "").slice(0, 120))}`, event.agent)
     } catch (error) {
-      log(`automode: judge failed session=${sessionID} error=${String(error)}`)
+      log(`automode: judge failed session=${sessionID} error=${String(error)}`, event.agent)
       // Fail closed: escalate to the user instead of letting the call through.
     }
   })

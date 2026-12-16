@@ -46,7 +46,6 @@ export async function verifier(ctx: any, { settings }: { settings: (agent: strin
 
   // After each finished turn, judge the agent's last message and correct if needed.
   const controller = new AbortController()
-  log(`verifier: listener started`)
   void (async () => {
     for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
       if (event.id === shared.lastEvent) continue
@@ -78,7 +77,7 @@ export async function verifier(ctx: any, { settings }: { settings: (agent: strin
         const every = Number(keys.verifier_every) || 1
         const turn = turns.get(sessionID) ?? 0
         if ((turn - 1) % every !== 0 || checkedTurn.get(sessionID) === turn) {
-          log(`verifier: skipped session=${sessionID} turn=${turn} every=${every}`)
+          log(`verifier: skipped session=${sessionID} turn=${turn} every=${every}`, session.agent)
           continue
         }
         checkedTurn.set(sessionID, turn)
@@ -86,7 +85,7 @@ export async function verifier(ctx: any, { settings }: { settings: (agent: strin
         const verdict = String((await ctx.session.generate({ sessionID, prompt: JUDGE_META })).text).trim()
         if (!verdict || /^ok\b/i.test(verdict)) {
           setVerdict(sessionID, "ok")
-          log(`verifier: ok session=${sessionID} verdict=${verdict}`)
+          log(`verifier: ok session=${sessionID} verdict=${verdict}`, session.agent)
           continue
         }
         setVerdict(sessionID, "flagged")
@@ -96,15 +95,15 @@ export async function verifier(ctx: any, { settings }: { settings: (agent: strin
         // Tell automode this is our text, not a real user reply, so it does not
         // clear conversation mode when the correction arrives.
         ;((globalThis as any).__agentPlusAutoMode?.sent as Set<string> | undefined)?.add(text)
-        log(`verifier: correcting session=${sessionID} turn=${turn} verdict=${verdict}`)
+        log(`verifier: correcting session=${sessionID} turn=${turn} verdict=${verdict}`, session.agent)
         await ctx.session.prompt({ sessionID, text, delivery: "queue" })
       } catch (error) {
-        log(`verifier: check failed session=${sessionID} error=${String(error)}`)
+        log(`verifier: check failed session=${sessionID} error=${String(error)}`, session.agent)
       } finally {
         running.delete(sessionID)
       }
     }
-  })().catch((error) => log(`verifier: listener died error=${String(error)}`))
+  })().catch(() => {})
 
   return () => controller.abort()
 }

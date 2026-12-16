@@ -172,7 +172,7 @@ You help the user write and edit text.
 | `verifier` | `on` or `off` (default: off) | After each turn, judge the reply and nudge the agent to self-correct |
 | `verifier_every` | `1`, `2` or `3` (default: `1`) | Check every turn, every 2 turns, or every 3 turns |
 | `adaptive_thinking` | `on` or `off` (default: off) | Probe the model before each turn to pick thinking level (off/low/medium/high) |
-| `echo` | `on` or `off` (default: on) | Show the judge's last answer in the sidebar |
+| `debug` | `on` or `off` (default: on) | Show the judge's last answer in the sidebar; with `on`, also write debug logs and wire capture for this agent |
 
 Names are sent as written. A setting with a wrong value is not sent.
 
@@ -299,8 +299,8 @@ goes to you as a normal prompt; with `clockwork: on`, or while a `/goal` is acti
 blocked and the model gets the judge's reason and must find a safer way or explain to you what it tried and why it
 was blocked. The `read` tool is always allowed. If
 the judge errors or answers garbage, the call goes to you as a normal prompt. After 3 blocks in a row, judging stops
-and you get the prompts again. The judge's last answer per session is shown in the TUI sidebar as an `echo:` line
-(clears when you send a new message). Toggle with `echo: on/off`.
+and you get the prompts again. The judge's last answer per session is shown in the TUI sidebar as a `debug:` line
+(clears when you send a new message). Toggle with `debug: on/off`.
 
 ## Clockwork
 
@@ -341,20 +341,15 @@ upcoming task (off / low / medium / high). The chosen level is written into the 
 | medium| `"medium"`         | `1024`                  | `true`                                 |
 | high  | `"high"`           | `4096`                  | `true`                                 |
 
-The probe runs once per user message (not per tool-call round). The chosen level is shown in the sidebar as an orange
+The probe runs once per user message (not per tool-call round) and with thinking disabled, so it costs no thinking
+tokens. The chosen level is shown in the sidebar as an orange
 `thinking:` line.
 
 ## Debug logging
 
-Create a file named `debug` next to the plugin to turn on diagnostics; delete it to turn them off (no restart needed):
+With `debug: on` in an agent's frontmatter, that agent writes diagnostics:
 
-```
-touch ~/.config/opencode/plugins/opencode-agent-plus/debug
-```
-
-While the marker exists, two things are written:
-
-- **`debug.log`** (next to the plugin) — one line per event (settings problems, tool shrink, request injection, …). Long lines are truncated and the file is capped, so it stays small.
+- **`debug.log`** (next to the plugin) — one line per event (settings problems, tool shrink, request injection, …). Only lines of agents with `debug: on` are written. Long lines are truncated and the file is capped, so it stays small.
 - **`.opencode-agent-plus/wire/`** (in the project directory) — JSON files, one per outbound HTTP request, keeping the last 32. Each file contains the full request body, headers, and messages as sent to the provider. Files are named `<timestamp>_<session>.json`; the matching response is `<timestamp>_<session>.resp.json`.
 
 See `docs/wire-read.md` for how to read a captured response, and `docs/token-count.md` for the endpoint-based way to read prompt token counts.

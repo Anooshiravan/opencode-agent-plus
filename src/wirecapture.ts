@@ -1,19 +1,28 @@
 // In-process wire capture. Registers the `http.request` hook and, when the
-// debug marker exists, records the EXACT outbound request (url, headers, body)
-// as a JSON file in `.opencode-agent-plus/wire/`. Keeps the last 32 files.
-import { existsSync, mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs"
+// session's agent has `debug: on`, records the EXACT outbound request (url,
+// headers, body) as a JSON file in `.opencode-agent-plus/wire/`. Keeps the last 32 files.
+import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { log } from "./log"
-
-const marker = path.join(path.resolve(path.dirname(new URL(import.meta.url).pathname)), "..", "debug")
 
 // Maps the outbound Request object to the wire base name so the matching
 // response is written with the same name (`.resp.json`).
 const baseNames = new WeakMap<object, string>()
 
-export function wireCapture(ctx: any) {
+export function wireCapture(ctx: any, { settings }: { settings: (agent: string) => Promise<{ keys: Record<string, string> }> }) {
+  // True when the event's agent has `debug: on`.
+  const debugOn = async (event: any) => {
+    try {
+      const { keys } = await settings(String(event.agent ?? ""))
+      return keys.debug !== "off"
+    } catch {
+      return false
+    }
+  }
+
   ctx.session.hook("http.request", async (event: any) => {
-    if (!existsSync(marker)) return
+    const agent = String(event.agent ?? "")
+    if (!agent || !(await debugOn(event))) return
     const url = String(event.request?.url ?? "")
     if (!url.includes("/chat/completions")) return
     try {
@@ -42,14 +51,15 @@ export function wireCapture(ctx: any) {
       const files = readdirSync(dir).filter((f) => f.endsWith(".json")).sort()
       while (files.length > 32) unlinkSync(path.join(dir, files.shift()!))
 
-      log(`wire: saved ${file}`)
+      log(`wire: saved ${file}`, agent)
     } catch (e: any) {
-      log(`wire: ERROR ${e?.message ?? e}`)
+      log(`wire: ERROR ${e?.message ?? e}`, agent)
     }
   })
 
   ctx.session.hook("http.response", async (event: any) => {
-    if (!existsSync(marker)) return
+    const agent = String(event.agent ?? "")
+    if (!agent || !(await debugOn(event))) return
     const url = String(event.request?.url ?? "")
     if (!url.includes("/chat/completions")) return
     try {
@@ -71,9 +81,9 @@ export function wireCapture(ctx: any) {
       const file = path.join(dir, `${base}.resp.json`)
       writeFileSync(file, JSON.stringify({ url, status: event.response.status, body }, null, 2))
 
-      log(`wire: saved ${file}`)
+      log(`wire: saved ${file}`, agent)
     } catch (e: any) {
-      log(`wire: ERROR ${e?.message ?? e}`)
+      log(`wire: ERROR ${e?.message ?? e}`, agent)
     }
   })
 }

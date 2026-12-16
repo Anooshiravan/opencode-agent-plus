@@ -1,6 +1,6 @@
 import { agentFile, frontmatter, problems } from "./frontmatter"
 import { appendBlock, reminderText } from "./context"
-import { log } from "./log"
+import { log, setDebug } from "./log"
 import { greenLight } from "./greenlight"
 import { maxToolRepeat } from "./repetition"
 
@@ -27,15 +27,14 @@ export default {
     async function settings(agent: string) {
       const { file, text } = await agentFile(directory, agent)
       const keys = frontmatter(text)
+      setDebug(agent, keys.debug !== "off")
       if (!warned.has(file)) {
         warned.add(file)
         const found = await problems(keys)
-        if (found.length) log(`server: problems file=${file} found=${found.join("; ")}`)
+        if (found.length) log(`server: problems file=${file} found=${found.join("; ")}`, agent)
       }
       return { file, keys }
     }
-
-    log(`server: plugin loaded directory=${directory} pid=${process.pid} module=${import.meta.url}`)
 
     // `greenlight: on` — deny tools unless the user's latest message ends with a go-ahead word.
     // Registered first so its deny wins and the anti-loop below does not count a denied call.
@@ -83,7 +82,7 @@ export default {
       }
       await httpRequest(event, { settings, model })
       await shortToolsDescription(event, { settings })
-      const text = await reminderText(keys)
+      const text = await reminderText(keys, event.agent)
       if (text) appendBlock(event, "system-reminder", text)
     })
 
@@ -91,6 +90,6 @@ export default {
     await adaptiveThinking(ctx, { settings })
 
     // Debug-only: records the exact outbound provider request as JSON files.
-    await wireCapture(ctx)
+    await wireCapture(ctx, { settings })
   },
 }

@@ -3,7 +3,7 @@ import path from "node:path"
 import { readFileSync, unwatchFile, watchFile, writeFileSync } from "node:fs"
 import { createEffect, createMemo, createResource, createSignal, For, Show } from "solid-js"
 import { agentFile, allAgentFiles, BODY, frontmatter, problems, read, removeAgentSetting, requestValue, writeAgentSetting } from "./frontmatter"
-import { folder, log } from "./log"
+import { folder, log, setDebug } from "./log"
 import { resolveReminder, reminderNames } from "./reminders"
 
 // At start, shows a warning toast for every agent .md file with problems, or a "loaded" toast when there are none.
@@ -11,10 +11,10 @@ import { resolveReminder, reminderNames } from "./reminders"
 // The sidebar reads the agent file again when the session's agent changes or opencode reports an agent file change.
 const onOff = (v: string | undefined, on = "on") => (v === on ? "on" : "off")
 
-function sidebarLines(keys: Record<string, string>) {
+function sidebarLines(keys: Record<string, string>, agent?: string) {
   const lines: string[] = []
   if ("reminder" in keys) {
-    const reminder = resolveReminder(keys.reminder ?? "")
+    const reminder = resolveReminder(keys.reminder ?? "", agent)
     const reminderLabel = !reminder ? "off" : (keys.reminder?.trim().split(/\s+/).length ?? 0) <= 3 ? keys.reminder!.trim() : "user-defined"
     lines.push(`reminder: ${reminderLabel}`)
   }
@@ -28,7 +28,7 @@ function sidebarLines(keys: Record<string, string>) {
   if ("max_tool_repeat" in keys) lines.push(`max_tool_repeat: ${keys.max_tool_repeat}`)
   if ("tag_filter" in keys) lines.push(`tag_filter: ${onOff(keys.tag_filter)}`)
   if ("adaptive_thinking" in keys) lines.push(`adaptive_thinking: ${onOff(keys.adaptive_thinking)}`)
-  if ("echo" in keys) lines.push(`echo: ${onOff(keys.echo)}`)
+  if ("debug" in keys) lines.push(`debug: ${onOff(keys.debug)}`)
   if ("reasoning_effort" in keys && "value" in requestValue("reasoning_effort", keys.reasoning_effort))
     lines.push(`reasoning_effort: ${keys.reasoning_effort}`)
   for (const k of BODY) {
@@ -61,20 +61,22 @@ const ROWS: { key: string; kind: "toggle" | "text" | "reminder" | "choice"; titl
   { key: "thinking_token_budget", kind: "text", title: "thinking_budget", defaultLabel: "off" },
   { key: "temperature", kind: "choice", values: ["0", "0.2", "0.4", "0.6", "0.7", "0.8", "0.9", "1"], offLabel: "default (model)" },
   { key: "setting_panel", kind: "toggle", defaultLabel: "on" },
-  { key: "echo", kind: "toggle", defaultLabel: "on" },
+  { key: "debug", kind: "toggle", defaultLabel: "on" },
 ]
 
 export default {
   id: "agent-plus",
   async setup(ctx: any) {
     const directory = ctx.location?.directory ?? process.cwd()
-    log(`tui: setup directory=${directory} toast=${typeof ctx.ui?.toast?.show}`)
     let warned = false
     for (const file of await allAgentFiles(directory)) {
-      const found = await problems(frontmatter(await read(file)))
+      const keys = frontmatter(await read(file))
+      const agent = path.basename(file, ".md")
+      setDebug(agent, keys.debug !== "off")
+      const found = await problems(keys)
       if (!found.length) continue
       warned = true
-      log(`tui: toast warning file=${file} problems=${found.join("; ")}`)
+      log(`tui: toast warning file=${file} problems=${found.join("; ")}`, agent)
       ctx.ui.toast.show({
         title: "agent-plus",
         message: `Problems in ${path.basename(file)}:\n${found.join("\n")}`,
@@ -83,7 +85,6 @@ export default {
       })
     }
     if (!warned) {
-      log("tui: toast loaded")
       ctx.ui.toast.show({ message: "agent-plus is loaded", variant: "info" })
     }
 
@@ -168,7 +169,8 @@ export default {
           () => agent() && { agent: agent()!, version: agentsVersion() },
           async ({ agent }) => {
             const keys = frontmatter((await agentFile(directory, agent)).text)
-            return keys.setting_panel === "off" ? null : { lines: sidebarLines(keys), keys }
+            setDebug(agent, keys.debug !== "off")
+            return keys.setting_panel === "off" ? null : { lines: sidebarLines(keys, agent), keys }
           },
         )
         // Live line: spinner while pondering, "on (idle)" when enabled and done, "off" when disabled.
@@ -188,20 +190,20 @@ export default {
           const keys = data.keys
           const je = judgeText()[props.sessionID]
           const at = adaptiveStatus()[props.sessionID]
-          const echoOn = keys.echo !== "off"
+          const echoOn = keys.debug !== "off"
           const ls: string[] = [...base, cacheLine()]
           if (echoOn) {
             const ts = je?.at ?? new Date().toTimeString().slice(0, 8)
             const thinking = at?.level ? `\n[thinking: ${at.level}]` : ""
             const body = je ? `\n${je.text.trim()}` : ""
-            ls.push(`echo: ${ts}${thinking}${body}`)
+            ls.push(`trace: ${ts}${thinking}${body}`)
           }
           const sv = verifierStatus()[props.sessionID]
           if (sv) {
             const idx = ls.findIndex((l) => l === "verifier: on")
             if (idx >= 0) ls[idx] = `verifier: on (last: ${sv.verdict})`
           }
-          log(`sidebar: ${JSON.stringify(ls)}`)
+          log(`sidebar: ${JSON.stringify(ls)}`, agent())
           if (!ls.includes("pondering: on")) return ls
           const st = statuses()[props.sessionID]
           const busy = st?.state === "busy"
@@ -239,7 +241,7 @@ export default {
                   const on = key !== "cache" && key !== "message" && key !== "thinking" && value !== "off" && !value.startsWith("off")
                   const err = value.includes("ERR")
                   const orange = key === "thinking"
-                  if (key === "echo") {
+                  if (key === "trace") {
                     const [first, ...rest] = value.split("\n")
                     return (
                       <box flexDirection="column" minWidth={0}>
@@ -307,14 +309,14 @@ export default {
       }
       const agent = ctx.data.session.get(route.sessionID)?.agent
       if (!agent) return
-      log(`tui: settings open agent=${agent}`)
+      log(`tui: settings open agent=${agent}`, agent)
       const flip = async (row: (typeof ROWS)[number]) => {
         const { file, text } = await agentFile(directory, agent)
         if (!file) return
         const cur = frontmatter(text)[row.key]
         const value = !cur || cur === (row.off ?? "off") ? (row.on ?? "on") : (row.off ?? "off")
         await writeAgentSetting(directory, agent, row.key, value)
-        log(`tui: settings set agent=${agent} ${row.key}=${value}`)
+        log(`tui: settings set agent=${agent} ${row.key}=${value}`, agent)
       }
       while (true) {
         reopening = false
@@ -324,6 +326,7 @@ export default {
           return
         }
         const keys = frontmatter(text)
+        setDebug(agent, keys.debug !== "off")
         const pick = await ctx.ui.dialog.select({
           title: `agent-plus · ${agent}`,
           current: focusKey,
