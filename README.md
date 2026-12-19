@@ -246,11 +246,14 @@ Inside auto mode, read-only calls skip the judge and run free:
 - Tools: `read`, `glob`, `grep`, `websearch`
 - Commands: `ls`, `cat`, `head`, `tail`, `wc`, `find`, `grep`, `rg`, `sort`, `uniq`, `diff`, `pwd`, `echo`, `whoami`,
   `uname`, `date`, `du`, `df`, `file`, `which`, `type`, `tree`, `stat`, `env`, `printenv`, `basename`, `dirname`,
-  `realpath`, `sleep`, `git status/log/diff/show/branch/remote/ls-files/blame/describe`,
+  `realpath`, `sleep`, `git status/diff/show/ls-files/blame/describe/check-ignore`,
   `docker ps/logs/inspect/images/version/top/port`, `docker compose ps/logs/config/images/top/port/version`,
   `npm ls/list/view/outdated/ping/help`, `node --version`, `psql`/`sqlite3` with read-only queries, and
   `ssh host <safe command>`
-- Anything with `;`, `|`, `&&`, `$( )` or redirections is checked **per part**: all parts must be safe
+- Pipes (`|`) and command substitution (`$( )`) are allowed
+- Anything with `;`, `&&`, `||`, `&`, a new line, a backtick or a plain `(` is denied outright:
+  "Chained shell commands are forbidden. Run one command at a time."
+- `git` outside the safe list (for example `git branch`, `git log`) never reaches the judge: it goes to your ask loop
 
 It never overrides a configured `deny`. Doubtful = judged by the model.
 
@@ -301,6 +304,13 @@ was blocked. The `read` tool is always allowed. If
 the judge errors or answers garbage, the call goes to you as a normal prompt. After 3 blocks in a row, judging stops
 and you get the prompts again. The judge's last answer per session is shown in the TUI sidebar as a `debug:` line
 (clears when you send a new message). Toggle with `debug: on/off`.
+
+Two flat denies run before any judging:
+
+- **Chained commands.** A shell command with `;`, `&&`, `||`, `&`, a new line, a backtick or a plain `(` is denied
+  with "Chained shell commands are forbidden. Run one command at a time." Pipes and `$( )` are fine.
+- **Open question.** If your latest message ends with `?` or `>`, every tool call is denied with a message telling
+  the model to answer the question in plain text instead.
 
 ## Clockwork
 

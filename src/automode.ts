@@ -145,6 +145,15 @@ export async function autoMode(ctx: any, options: AutoModeOptions) {
         return
       }
     }
+    // A question from the user freezes tool calls until it is answered.
+    const lastUser = (userTexts.get(String(event.sessionID)) ?? []).at(-1) ?? ""
+    if (/[?>]\s*$/.test(lastUser)) {
+      event.effect = "deny"
+      event.message =
+        "The user is asking a question. All tool calls are forbidden until the question is answered. Answer in plain text, stay on the question, and do not retry the tool. NEVER run a tool call in the middle of a conversation."
+      log(`automode: tool call denied (open question) session=${String(event.sessionID)}`, event.agent)
+      return
+    }
     // Only permission asks are judged; opencode.json allow and deny are final.
     if (event.effect !== "ask") return
     // Reading files is always allowed; only acting needs the check.

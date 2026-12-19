@@ -3,15 +3,19 @@
 // as written; a short unknown value means off (logged, never an error).
 import { log } from "./log"
 
+const BASE =
+  "Be concise and straight to the point. Cut the crap and jargon, and talk plain English. Do only what the user asked, and nothing else.\nDo not ramble. Generate no filler tokens. Answer in a few sentences."
+
 const REMINDERS: Record<string, string> = {
-  concise: [
-    "Be concise and straight to the point. Cut the crap and jargon, and talk plain English. Do only what the user asked, and nothing else.",
-  ].join("\n"),
+  concise: BASE,
   patient: [
-    "Be concise and straight to the point. Cut all the crap and jargon, and talk plain English.\nDon't rush. Communicate with user if something is not clear.",
+    BASE,
+    "Don't rush. Communicate with user if something is not clear.",
   ].join("\n"),
   planner: [
-    "Be concise and straight to the point. Plain English without jargon. Use ZERO jargon. Do NOT rush. Slow down. The user does not expect you to work fast. Make an accurate plan and communicate your plan with the user before acting. Do what the user asked, and nothing else.",
+    BASE,
+    "Don't rush. Communicate with user if something is not clear.",
+    "Use ZERO jargon. Make an accurate plan and communicate your plan with the user before acting.",
   ].join("\n"),
   off: "",
 }
