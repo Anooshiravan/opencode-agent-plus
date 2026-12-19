@@ -13,7 +13,7 @@ const SAFE_COMMANDS = new Set([
   "tree", "stat", "env", "printenv", "basename", "dirname", "realpath", "sleep",
 ])
 
-const GIT_SUBS = new Set(["status", "log", "diff", "show", "branch", "remote", "ls-files", "blame", "describe"])
+const GIT_SUBS = new Set(["status", "diff", "show", "ls-files", "blame", "describe", "check-ignore"])
 const DOCKER_SUBS = new Set(["ps", "logs", "inspect", "images", "version", "top", "port"])
 const COMPOSE_SUBS = new Set(["ps", "logs", "config", "images", "top", "port", "version"])
 const NPM_SUBS = new Set(["ls", "list", "view", "outdated", "ping", "help"])
@@ -148,8 +148,6 @@ const STATEFUL_COMMANDS = new Set([
   "launchctl", "systemctl",
   "npm", "pip", "brew",
 ])
-// git/docker only for their non-destructive subcommands.
-const STATEFUL_GIT_SUBS = new Set(["add", "commit", "checkout", "switch", "merge", "stash", "pull", "fetch"])
 const STATEFUL_DOCKER_SUBS = new Set(["start", "stop", "restart", "run", "exec"])
 
 // One simple command is stateful if it changes state without touching files.
@@ -161,7 +159,7 @@ function statefulCommand(command: string): boolean {
   if (STATEFUL_COMMANDS.has(name)) return true
   if (name === "git") {
     const sub = rest.find((r) => !r.startsWith("-"))
-    return sub !== undefined && STATEFUL_GIT_SUBS.has(sub)
+    return sub !== undefined && !GIT_SUBS.has(sub)
   }
   if (name === "docker") {
     const sub = rest.find((r) => !r.startsWith("-"))

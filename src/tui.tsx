@@ -5,6 +5,7 @@ import { createEffect, createMemo, createResource, createSignal, For, Show } fro
 import { agentFile, allAgentFiles, BODY, frontmatter, problems, read, removeAgentSetting, requestValue, writeAgentSetting } from "./frontmatter"
 import { folder, log, setDebug } from "./log"
 import { resolveReminder, reminderNames } from "./reminders"
+import { verifierNames, resolveVerifier } from "./verifier"
 
 // At start, shows a warning toast for every agent .md file with problems, or a "loaded" toast when there are none.
 // Adds an "Agent-plus" section to the sidebar with the agent-plus settings of the session's agent.
@@ -20,7 +21,11 @@ function sidebarLines(keys: Record<string, string>, agent?: string) {
   }
   if ("automode" in keys) lines.push(`automode: ${onOff(keys.automode)}`)
   if ("clockwork" in keys) lines.push(`clockwork: ${onOff(keys.clockwork)}`)
-  if ("verifier" in keys) lines.push(`verifier: ${onOff(keys.verifier)}`)
+  if ("verifier" in keys) {
+    const v = keys.verifier?.trim() ?? ""
+    const on = resolveVerifier(v, agent) ? "on" : "off"
+    lines.push(`verifier: ${on}${verifierNames.includes(v) ? ` (${v})` : ""}`)
+  }
   if ("verifier_every" in keys) lines.push(`verifier_every: ${keys.verifier_every || "1"}`)
   if ("pondering" in keys) lines.push(`pondering: ${onOff(keys.pondering)}`)
   if ("shrink_tools" in keys) lines.push(`shrink_tools: ${onOff(keys.shrink_tools)}`)
@@ -43,13 +48,24 @@ function sidebarLines(keys: Record<string, string>, agent?: string) {
   return lines
 }
 
+// Adds the last verdict to the verifier line, keeping the preset label.
+// Mutates `ls` in place. No-op when there is no verifier line.
+export function applyVerifierVerdict(ls: string[], verdict: string) {
+  const idx = ls.findIndex((l) => l.startsWith("verifier: on"))
+  if (idx < 0) return
+  const preset = ls[idx].match(/^verifier: on(?: \(([^)]*)\))?/)?.[1]?.trim()
+  ls[idx] = preset ? `verifier: on (${preset}, last: ${verdict})` : `verifier: on (last: ${verdict})`
+}
+
+export { sidebarLines }
+
 // The /agent-plus menu rows: toggles flip with space or enter; text rows open a prompt;
 // reminder opens a name / edit / off picker.
-const ROWS: { key: string; kind: "toggle" | "text" | "reminder" | "choice"; title?: string; on?: string; off?: string; values?: string[]; labels?: Record<string, string>; offLabel?: string; defaultLabel?: string }[] = [
+const ROWS: { key: string; kind: "toggle" | "text" | "reminder" | "choice" | "preset"; title?: string; on?: string; off?: string; values?: string[]; labels?: Record<string, string>; offLabel?: string; defaultLabel?: string; presets?: string[] }[] = [
   { key: "reminder", kind: "reminder", defaultLabel: "off" },
   { key: "automode", kind: "toggle", defaultLabel: "off" },
   { key: "clockwork", kind: "toggle", defaultLabel: "off" },
-  { key: "verifier", kind: "toggle", defaultLabel: "off" },
+  { key: "verifier", kind: "preset", defaultLabel: "off", presets: verifierNames },
   { key: "verifier_every", kind: "text", defaultLabel: "1" },
   { key: "pondering", kind: "toggle", defaultLabel: "off" },
   { key: "shrink_tools", kind: "toggle", defaultLabel: "off" },
@@ -102,7 +118,7 @@ export default {
     watchFile(statusFile, { interval: 300 }, readStatus)
     // Live verifier verdict written by the server plugin: { sessionID: { verdict } }
     const verifierFile = path.join(folder, "verifier.status")
-    const [verifierStatus, setVerifierStatus] = createSignal<Record<string, { verdict: string }>>({})
+    const [verifierStatus, setVerifierStatus] = createSignal<Record<string, { verdict: string; trace?: string }>>({})
     const readVerifier = () => {
       try {
         setVerifierStatus(JSON.parse(readFileSync(verifierFile, "utf8")))
@@ -173,16 +189,16 @@ export default {
             return keys.setting_panel === "off" ? null : { lines: sidebarLines(keys, agent), keys }
           },
         )
-        // Live line: spinner while pondering, "on (idle)" when enabled and done, "off" when disabled.
-        const cacheLine = createMemo(() => {
-          const msgs = ctx.data.session.message.list(props.sessionID) ?? []
-          const last = [...msgs].reverse().find((m: any) => m.type === "assistant" && m.tokens)
-          if (!last) return "cache: -"
-          const t = last.tokens
-          const total = t.input + t.cache.read
-          const pct = total > 0 ? ((t.cache.read / total) * 100).toFixed(1) : "0.0"
-          return `cache: ${pct}%`
-        })
+        // Cache hit percent from the last assistant message.
+        // const cacheLine = createMemo(() => {
+        //   const msgs = ctx.data.session.message.list(props.sessionID) ?? []
+        //   const last = [...msgs].reverse().find((m: any) => m.type === "assistant" && m.tokens)
+        //   if (!last) return "cache: -"
+        //   const t = last.tokens
+        //   const total = t.input + t.cache.read
+        //   const pct = total > 0 ? ((t.cache.read / total) * 100).toFixed(1) : "0.0"
+        //   return `cache: ${pct}%`
+        // })
         const shown = createMemo(() => {
           const data = lines()
           if (!data) return []
@@ -191,18 +207,19 @@ export default {
           const je = judgeText()[props.sessionID]
           const at = adaptiveStatus()[props.sessionID]
           const echoOn = keys.debug !== "off"
-          const ls: string[] = [...base, cacheLine()]
+          const ls: string[] = [...base] // cacheLine()
           if (echoOn) {
             const ts = je?.at ?? new Date().toTimeString().slice(0, 8)
-            const thinking = at?.level ? `\n[thinking: ${at.level}]` : ""
-            const body = je ? `\n${je.text.trim()}` : ""
-            ls.push(`trace: ${ts}${thinking}${body}`)
+            const THINKING_BUDGETS: Record<string, number> = { low: 512, medium: 1024, high: 4096 }
+            const tb = at?.level ? THINKING_BUDGETS[at.level] : undefined
+            const thinking = at?.level ? `\n[thinking: ${at.level}${tb ? `, ${tb} tk` : ""}]` : ""
+            const body = je ? `\nAutomode: ${je.text.trim()}` : ""
+            const vt = verifierStatus()[props.sessionID]?.trace
+            const vbody = vt ? `\nVerifier: ${vt.trim()}` : ""
+            ls.push(`trace: \n[${ts}]${thinking}${body}${vbody}`)
           }
           const sv = verifierStatus()[props.sessionID]
-          if (sv) {
-            const idx = ls.findIndex((l) => l === "verifier: on")
-            if (idx >= 0) ls[idx] = `verifier: on (last: ${sv.verdict})`
-          }
+          if (sv) applyVerifierVerdict(ls, sv.verdict)
           log(`sidebar: ${JSON.stringify(ls)}`, agent())
           if (!ls.includes("pondering: on")) return ls
           const st = statuses()[props.sessionID]
@@ -391,6 +408,42 @@ export default {
           })
           if (choice === "off") await removeAgentSetting(directory, agent, row.key)
           else if (choice) await writeAgentSetting(directory, agent, row.key, choice)
+          continue
+        }
+        if (row.kind === "preset") {
+          const names = row.presets ?? []
+          let pendingEdit = false
+          const choice = await ctx.ui.dialog.select({
+            title: row.key,
+            options: [
+              ...names.map((p) => ({ title: p, value: p, footer: keys[row.key] === p ? "current" : "" })),
+              { title: "edit…", value: "\u0000edit", footer: keys[row.key] && !names.includes(keys[row.key]) && keys[row.key] !== "off" ? "current" : "" },
+              { title: "off", value: "off", footer: keys[row.key] === "off" ? "current" : "" },
+            ],
+            actions: [
+              {
+                bind: "space",
+                title: "edit",
+                onTrigger: (v: string) => {
+                  if (v !== "\u0000edit") return
+                  pendingEdit = true
+                  ctx.ui.dialog.clear()
+                },
+              },
+            ],
+          })
+          const editValue = () => {
+            const cur = keys[row.key] ?? ""
+            return cur && !names.includes(cur) && cur !== "off" ? cur : ""
+          }
+          if (pendingEdit || choice === "\u0000edit") {
+            const typed = await ctx.ui.dialog.prompt({ title: row.key, value: editValue() })
+            if (typed !== undefined && typed.trim()) await writeAgentSetting(directory, agent, row.key, typed.trim())
+            continue
+          }
+          if (!choice) continue
+          if (choice === "off") await removeAgentSetting(directory, agent, row.key)
+          else await writeAgentSetting(directory, agent, row.key, choice)
           continue
         }
         if (row.kind === "reminder") {

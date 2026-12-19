@@ -116,11 +116,35 @@ export async function autoMode(ctx: any, options: AutoModeOptions) {
     toolCalls.set(sessionID, calls)
   })
 
+  // The whole command, before OpenCode cuts it up. This hook fires before the
+  // permission check of the same call, so the saved command is never stale.
+  const lastCommand = new Map<string, string>()
+  await ctx.tool.hook("execute.before", async (event: any) => {
+    if (event.tool !== "bash" && event.tool !== "shell") return
+    const cmd = event.input?.command
+    if (typeof cmd === "string") lastCommand.set(String(event.sessionID), cmd)
+  })
+
   await ctx.permission.hook("evaluate", async (event: any) => {
     if (!event.agent) return
     const { keys } = await options.settings(event.agent)
     // `clockwork: on` turns auto mode on as well.
     if (keys.automode !== "on" && keys.clockwork !== "on") return
+    // Joins are forbidden, except a pipe. The cut-up parts lose the joining
+    // symbol, so decide on the whole command when this hook has it.
+    if (event.action === "shell") {
+      const parts = event.resources ?? []
+      const whole = lastCommand.get(String(event.sessionID))
+      const denied = whole !== undefined
+        ? /&&|\|\||[;&\n\r`]/.test(whole) || /(?<!\$)\(/.test(whole)
+        : parts.length > 1 || /&&|\|\||[;|&\n\r(`$]/.test(parts.join(" "))
+      if (denied) {
+        event.effect = "deny"
+        event.message = "Chained shell commands are forbidden. Run one command at a time."
+        log(`automode: chained command denied session=${String(event.sessionID)}`, event.agent)
+        return
+      }
+    }
     // Only permission asks are judged; opencode.json allow and deny are final.
     if (event.effect !== "ask") return
     // Reading files is always allowed; only acting needs the check.
