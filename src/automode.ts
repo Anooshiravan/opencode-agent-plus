@@ -130,24 +130,27 @@ export async function autoMode(ctx: any, options: AutoModeOptions) {
     const { keys } = await options.settings(event.agent)
     // `clockwork: on` turns auto mode on as well.
     if (keys.automode !== "on" && keys.clockwork !== "on") return
-    // Joins are forbidden, except a pipe. The cut-up parts lose the joining
-    // symbol, so decide on the whole command when this hook has it.
+    // Joins are forbidden, except a pipe; parentheses are fine. The cut-up
+    // parts lose the joining symbol, so decide on the whole command when this
+    // hook has it.
     if (event.action === "shell") {
       const parts = event.resources ?? []
       const whole = lastCommand.get(String(event.sessionID))
       const denied = whole !== undefined
-        ? /&&|\|\||[;&\n\r`]/.test(whole) || /(?<!\$)\(/.test(whole)
-        : parts.length > 1 || /&&|\|\||[;|&\n\r(`$]/.test(parts.join(" "))
+        ? /&&|\|\||[;&\n\r`]/.test(whole)
+        : parts.length > 1 || /&&|\|\||[;&\n\r`$]/.test(parts.join(" "))
       if (denied) {
         event.effect = "deny"
-        event.message = "Chained shell commands are forbidden. Run one command at a time."
+        event.message =
+          "Shell commands cannot be chained. This command contains `&&`, `||`, `;`, `&`, a newline, or a backtick. " +
+          "Run one command per call, which keeps each step safe and visible."
         log(`automode: chained command denied session=${String(event.sessionID)}`, event.agent)
         return
       }
     }
     // A question from the user freezes tool calls until it is answered.
     const lastUser = (userTexts.get(String(event.sessionID)) ?? []).at(-1) ?? ""
-    if (/[?>]\s*$/.test(lastUser)) {
+    if (/\?\s*$/.test(lastUser)) {
       event.effect = "deny"
       event.message =
         "The user is asking a question. All tool calls are forbidden until the question is answered. Answer in plain text, stay on the question, and do not retry the tool. NEVER run a tool call in the middle of a conversation."
@@ -156,6 +159,14 @@ export async function autoMode(ctx: any, options: AutoModeOptions) {
     }
     // Only permission asks are judged; opencode.json allow and deny are final.
     if (event.effect !== "ask") return
+    // OpenCode could not analyze this command. Do not let our parser or judge
+    // guess about hidden shell syntax.
+    if (event.action === "shell" && typeof event.metadata?.reason === "string") {
+      event.effect = "deny"
+      event.message = "OpenCode could not analyze this shell command safely."
+      log(`automode: unanalyzable command denied session=${String(event.sessionID)}`, event.agent)
+      return
+    }
     // Reading files is always allowed; only acting needs the check.
     if (event.action === "read") return
     // Safe read-only commands pass without the judge.

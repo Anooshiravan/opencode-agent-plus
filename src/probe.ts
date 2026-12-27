@@ -9,37 +9,30 @@
 // one atomically renames the file (claim) and only it answers.
 import path from "node:path"
 import { watchFile, unwatchFile, readFileSync, writeFileSync, renameSync, existsSync, rmSync, readdirSync, statSync } from "node:fs"
-import { THINKING_BUDGET_NAMES, THINKING_OFF_NAMES } from "./frontmatter"
+import { THINKING_OFF_NAMES } from "./frontmatter"
 import { folder, log } from "./log"
+import {
+  type Endpoint,
+  bareModel,
+  budgets,
+  endpoints,
+  endpointsFile,
+  modelKeys,
+  probeBudgets,
+} from "./budget"
 
 const requestFile = path.join(folder, "probe.request")
 const statusFile = path.join(folder, "probe.status")
-// Endpoints seen in model requests, persisted so probes work right after a server restart.
-// Contains auth headers, like opencode's own config file.
-const endpointsFile = path.join(folder, "probe.endpoints")
 const CANDIDATES = ["low", "medium", "high", "xhigh"]
 
-type Endpoint = { url: string; headers: Record<string, string> }
-// Last seen endpoint per model id form, from the http.request hook (final URL and headers, auth included).
-const endpoints = new Map<string, Endpoint>()
 // Successful probes, so repeated opens are instant.
 const probed = new Map<string, string[]>()
-// Accepted thinking-budget request names per model, from the last probe.
-const budgets = new Map<string, string[]>()
 // Which "thinking off" request name actually stops thinking on this model,
 // from the probe. Undefined = unknown.
 const thinkingOff = new Map<string, string>()
 
 export function thinkingOffName(model: string): string | undefined {
   return thinkingOff.get(model) ?? thinkingOff.get(bareModel(model))
-}
-
-// The thinking-budget request names the server accepted, or undefined when unknown.
-// In-memory only: the plugin keeps no state across restarts, so the probe runs fresh.
-const bareModel = (m: string) => m.slice(m.lastIndexOf("/") + 1)
-
-export function budgetNames(model: string): string[] | undefined {
-  return budgets.get(model) ?? budgets.get(bareModel(model))
 }
 
 // The reasoning_effort levels the server accepted, or undefined when unknown.
@@ -67,33 +60,6 @@ export function ensureLevelsProbe(model: string, agent?: string): Promise<string
     .finally(() => probingLevels.delete(key))
   probingLevels.set(key, p)
   return p
-}
-
-// Auto-probe a model's accepted budget names using the endpoint captured from its requests.
-// Called when a budgeted request arrives with no probe result yet (e.g. right after a restart).
-const probing = new Map<string, Promise<string[]>>()
-export function ensureBudgetProbe(model: string, agent?: string): Promise<string[]> {
-  const key = bareModel(model)
-  const running = probing.get(key)
-  if (running) return running
-  const endpoint = endpoints.get(model) ?? endpoints.get(key)
-  if (!endpoint) return Promise.resolve([])
-  // Keep the in-flight entry until after it settles (the delete runs in a
-  // later microtask), so callers that arrive during the probe share this one.
-  const p = probeBudgets(endpoint, model, agent)
-    .then((names) => {
-      if (names.length) budgets.set(model, names)
-      return names
-    })
-    .catch(() => [] as string[])
-    .finally(() => probing.delete(key))
-  probing.set(key, p)
-  return p
-}
-
-function modelKeys(ref: any): string[] {
-  const modelID = String(ref?.modelID ?? ref?.id ?? (typeof ref === "string" ? ref : "") ?? "")
-  return [modelID, ref?.providerID && modelID ? `${ref.providerID}/${modelID}` : ""].filter(Boolean)
 }
 
 async function probeEndpoint(endpoint: Endpoint, model: string, agent?: string): Promise<string[] | null> {
@@ -140,51 +106,6 @@ async function probeEndpoint(endpoint: Endpoint, model: string, agent?: string):
   )
   const supported = CANDIDATES.filter((_, i) => results[i] !== null)
   return supported.length ? supported : null
-}
-
-// One real request per thinking-budget request name, plus a no-budget baseline.
-// A name is accepted if the server clearly cuts thinking with it (under half
-// the baseline), even if it overshoots the exact number.
-const BUDGET_PROBE_TOKENS = 20
-async function probeBudgets(endpoint: Endpoint, model: string, agent?: string): Promise<string[]> {
-  const modelID = model.includes("/") ? model.slice(model.lastIndexOf("/") + 1) : model
-  const ask = async (extra: Record<string, any>): Promise<number | null> => {
-    try {
-      const res = await fetch(endpoint.url, {
-        method: "POST",
-        headers: { "content-type": "application/json", ...endpoint.headers },
-        body: JSON.stringify({
-          model: modelID,
-          messages: [{ role: "user", content: "What is 17*23? Think carefully." }],
-          max_tokens: 400,
-          ...extra,
-        }),
-        signal: AbortSignal.timeout(30000),
-      })
-      if (!res.ok) return null
-      const j: any = await res.json().catch(() => null)
-      const r = j?.usage?.completion_tokens_details?.reasoning_tokens
-      return typeof r === "number" ? r : null
-    } catch {
-      return null
-    }
-  }
-  // Baseline and all names run at once, so the probe takes one request's time.
-  const [baseline, ...reasonings] = await Promise.all([
-    ask({}),
-    ...THINKING_BUDGET_NAMES.map((name) => ask(name.build(BUDGET_PROBE_TOKENS))),
-  ])
-  const base = baseline ?? 0
-  return THINKING_BUDGET_NAMES.filter((name, i) => {
-    const reasoning = reasonings[i]
-    if (reasoning === null) {
-      log(`probe: budget ${name.key} failed`, agent)
-      return false
-    }
-    if (reasoning <= BUDGET_PROBE_TOKENS * 2) return true
-    log(`probe: budget ${name.key} ignored: reasoning_tokens=${reasoning}, budget=${BUDGET_PROBE_TOKENS}`, agent)
-    return false
-  }).map((name) => name.key)
 }
 
 // Which "thinking off" request name really stops thinking on this server?

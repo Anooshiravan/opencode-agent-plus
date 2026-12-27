@@ -5,6 +5,7 @@ import { greenLight } from "./greenlight"
 import { maxToolRepeat } from "./repetition"
 
 import { autoMode } from "./automode"
+import { planning } from "./planning"
 import { httpRequest, budgetInject } from "./httprequest"
 import { pondering } from "./pondering"
 import { tagFilter } from "./tagfilter"
@@ -27,7 +28,7 @@ export default {
     async function settings(agent: string) {
       const { file, text } = await agentFile(directory, agent)
       const keys = frontmatter(text)
-      setDebug(agent, keys.debug !== "off")
+      setDebug(agent, keys.debug ?? "off")
       if (!warned.has(file)) {
         warned.add(file)
         const found = await problems(keys)
@@ -42,6 +43,9 @@ export default {
 
     // `automode: on` (implied by `clockwork: on`) — the model judges every permission ask itself.
     await autoMode(ctx, { settings })
+
+    // `planning: on` — gate work behind a confirmed todo list.
+    await planning(ctx, { settings })
 
     // `max_tool_repeat: n` — deny a tool after n calls in a row within one user message.
     await maxToolRepeat(ctx, { settings })

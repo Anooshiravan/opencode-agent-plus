@@ -47,6 +47,7 @@ const RANGES: Record<string, [number, number]> = {
 // Settings sent as text, with the values they accept.
 const CHOICES: Record<string, string[]> = {
   reasoning_effort: ["low", "medium", "high", "xhigh"],
+  debug: ["off", "info", "wire"],
 }
 const OPENCODE_KEYS = [
   "description",
@@ -60,7 +61,7 @@ const OPENCODE_KEYS = [
   "disabled",
   "request",
 ]
-const KNOWN = new Set([...OPENCODE_KEYS, "reminder", "greenlight", "greenlight_words", "automode", "pondering", "tag_filter", "clockwork", "verifier", "verifier_every", "shrink_tools", "setting_panel", "max_tool_repeat", "adaptive_thinking", "debug", ...BODY, ...TEMPLATE_KWARGS])
+const KNOWN = new Set([...OPENCODE_KEYS, "reminder", "greenlight", "greenlight_words", "automode", "planning", "pondering", "tag_filter", "clockwork", "verifier", "verifier_every", "verifier_max_nags", "shrink_tools", "setting_panel", "max_tool_repeat", "adaptive_thinking", "debug", ...BODY, ...TEMPLATE_KWARGS])
 
 export const read = (file: string) => readFile(file, "utf8").catch(() => "")
 
@@ -123,6 +124,7 @@ const SETTING_ORDER = [
   "clockwork",
   "verifier",
   "verifier_every",
+  "verifier_max_nags",
   "pondering",
   "tag_filter",
   "shrink_tools",
@@ -241,15 +243,20 @@ export function requestValue(key: string, value: string): { value: number | bool
 
 // Everything wrong in an agent file: misspelled keys and wrong values.
 export async function problems(keys: Record<string, string>) {
-  const ON_OFF = ["greenlight", "automode", "pondering", "tag_filter", "clockwork", "shrink_tools", "setting_panel", "adaptive_thinking", "debug"]
+  const ON_OFF = ["greenlight", "automode", "planning", "pondering", "tag_filter", "clockwork", "shrink_tools", "setting_panel", "adaptive_thinking"]
   const flags = ON_OFF.flatMap((k) => (keys[k] && !["on", "off"].includes(keys[k]) ? [`${k}: must be on or off`] : []))
+  const choices = Object.keys(CHOICES).flatMap((k) =>
+    keys[k] && !CHOICES[k].includes(keys[k]) ? [`${k}: must be one of ${CHOICES[k].join(", ")}`] : [],
+  )
   const toolRepeat =
     keys.max_tool_repeat && !/^\d+$/.test(keys.max_tool_repeat) ? ["max_tool_repeat: must be a whole number"] : []
+  const maxNags =
+    keys.verifier_max_nags && !/^\d+$/.test(keys.verifier_max_nags) ? ["verifier_max_nags: must be a whole number"] : []
   const wrong = [...BODY, ...TEMPLATE_KWARGS]
     .filter((k) => k in keys)
     .flatMap((k) => {
       const result = requestValue(k, keys[k])
       return "error" in result ? [result.error] : []
     })
-  return [...misspelledKeys(keys), ...wrong, ...flags, ...toolRepeat]
+  return [...misspelledKeys(keys), ...wrong, ...flags, ...choices, ...toolRepeat, ...maxNags]
 }

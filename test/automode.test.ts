@@ -133,7 +133,7 @@ test("automode: chained command is denied outright", async () => {
   const e = ask(`s${n++}`, "echo a && echo b")
   await ctx.permissionHandlers.evaluate(e)
   expect(e.effect).toBe("deny")
-  expect(e.message).toBe("Chained shell commands are forbidden. Run one command at a time.")
+  expect(e.message).toContain("Shell commands cannot be chained")
   expect(ctx.generated.length).toBe(0)
 })
 
@@ -158,14 +158,22 @@ test("automode: command substitution is allowed when the whole command is known"
   expect(e.effect).toBe("allow")
 })
 
-test("automode: plain parenthesis is denied when the whole command is known", async () => {
+test("automode: plain parenthesis is allowed when the whole command is known", async () => {
   const ctx = mockCtx()
   await autoMode(ctx as any, { settings: settings({ automode: "on" }), judge: ctx.judge })
   const sessionID = `s${n++}`
   await ctx.toolHandlers["execute.before"]({ tool: "bash", sessionID, input: { command: "(echo a)" } })
   const e = { agent: "a", action: "shell", resources: ["echo a"], effect: "ask", sessionID }
   await ctx.permissionHandlers.evaluate(e)
-  expect(e.effect).toBe("deny")
+  expect(e.effect).toBe("allow")
+})
+
+test("automode: pipe is allowed when only the split parts are known", async () => {
+  const ctx = mockCtx()
+  await autoMode(ctx as any, { settings: settings({ automode: "on" }), judge: ctx.judge })
+  const e = { agent: "a", action: "shell", resources: ["ls | wc -l"], effect: "ask", sessionID: `s${n++}` }
+  await ctx.permissionHandlers.evaluate(e)
+  expect(e.effect).toBe("allow")
 })
 
 test("automode: && is denied when the whole command is known", async () => {
@@ -176,7 +184,7 @@ test("automode: && is denied when the whole command is known", async () => {
   const e = { agent: "a", action: "shell", resources: ["echo a", "echo b"], effect: "allow", sessionID }
   await ctx.permissionHandlers.evaluate(e)
   expect(e.effect).toBe("deny")
-  expect(e.message).toBe("Chained shell commands are forbidden. Run one command at a time.")
+  expect(e.message).toContain("Shell commands cannot be chained")
 })
 
 test("automode: chained command split into parts is denied outright", async () => {
@@ -185,7 +193,7 @@ test("automode: chained command split into parts is denied outright", async () =
   const e = { agent: "a", action: "shell", resources: ["echo a", "echo b"], effect: "allow", sessionID: `s${n++}` }
   await ctx.permissionHandlers.evaluate(e)
   expect(e.effect).toBe("deny")
-  expect(e.message).toBe("Chained shell commands are forbidden. Run one command at a time.")
+  expect(e.message).toContain("Shell commands cannot be chained")
   expect(ctx.generated.length).toBe(0)
 })
 
@@ -216,12 +224,12 @@ test("automode: git reset --hard asks the user, no judge call", async () => {
   expect(ctx.generated.length).toBe(0)
 })
 
-test("automode: git log asks the user, no judge call", async () => {
+test("automode: git log is allowed without a judge call", async () => {
   const ctx = mockCtx({ verdict: '{"allow": true}' })
   await autoMode(ctx as any, { settings: settings({ automode: "on" }), judge: ctx.judge })
   const e = ask(`s${n++}`, "git log")
   await ctx.permissionHandlers.evaluate(e)
-  expect(e.effect).toBe("ask")
+  expect(e.effect).toBe("allow")
   expect(ctx.generated.length).toBe(0)
 })
 
@@ -257,4 +265,41 @@ test("automode: goal plugin missing asks", async () => {
   const e = ask(`s${n++}`, "rm x")
   await ctx.permissionHandlers.evaluate(e)
   expect(e.effect).toBe("ask")
+})
+
+test("automode: unanalyzable shell command is denied without a judge call", async () => {
+  const ctx = mockCtx({ verdict: '{"allow": true}' })
+  await autoMode(ctx as any, { settings: settings({ automode: "on" }), judge: ctx.judge })
+  const e = { ...ask(`s${n++}`, "echo 'unterminated"), metadata: { reason: "unterminated-quote" } }
+  await ctx.permissionHandlers.evaluate(e)
+  expect(e.effect).toBe("deny")
+  expect(ctx.generated.length).toBe(0)
+})
+
+test("automode: closing angle bracket is not a question mark", async () => {
+  const ctx = mockCtx()
+  await autoMode(ctx as any, { settings: settings({ automode: "on" }), judge: ctx.judge })
+  const sessionID = `s${n++}`
+  await ctx.sessionHandlers.context({
+    sessionID,
+    messages: [{ role: "user", content: [{ text: "can you look closer>" }] }],
+  })
+  const e = ask(sessionID, "ls")
+  await ctx.permissionHandlers.evaluate(e)
+  expect(e.effect).toBe("allow")
+  expect(ctx.generated.length).toBe(0)
+})
+
+test("automode: question mark still freezes tool calls", async () => {
+  const ctx = mockCtx()
+  await autoMode(ctx as any, { settings: settings({ automode: "on" }), judge: ctx.judge })
+  const sessionID = `s${n++}`
+  await ctx.sessionHandlers.context({
+    sessionID,
+    messages: [{ role: "user", content: [{ text: "can you look closer?" }] }],
+  })
+  const e = ask(sessionID, "ls")
+  await ctx.permissionHandlers.evaluate(e)
+  expect(e.effect).toBe("deny")
+  expect(ctx.generated.length).toBe(0)
 })

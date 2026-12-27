@@ -1,6 +1,6 @@
 // The plugin's single log function. Lines are appended to `debug.log`
-// next to the plugin's folder, but only for agents with `debug: on` in
-// their frontmatter. The set of debug agents is updated whenever agent
+// next to the plugin's folder, but only for agents with `debug: info` or
+// `debug: wire`. The set of debug agents is updated whenever agent
 // settings are read (server and TUI halves).
 import path from "node:path"
 import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs"
@@ -12,11 +12,11 @@ const MAX_BYTES = 500_000 // cheap size check per line; on pass, rewrite with th
 const KEEP_LINES = 2000
 const MAX_LINE = 2_000 // truncate long lines (e.g. full request bodies) so the log stays small
 
-// Agents with `debug: on`; updated by setDebug whenever their settings are read.
+// Agents with `debug: info` or `debug: wire`; updated by setDebug whenever their settings are read.
 const debugAgents = new Set<string>()
 
-export function setDebug(agent: string, on: boolean) {
-  if (on) debugAgents.add(agent)
+export function setDebug(agent: string, level: string) {
+  if (level === "info" || level === "wire" || level === "on") debugAgents.add(agent)
   else debugAgents.delete(agent)
 }
 

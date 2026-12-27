@@ -5,7 +5,7 @@ import { createEffect, createMemo, createResource, createSignal, For, Show } fro
 import { agentFile, allAgentFiles, BODY, frontmatter, problems, read, removeAgentSetting, requestValue, writeAgentSetting } from "./frontmatter"
 import { folder, log, setDebug } from "./log"
 import { resolveReminder, reminderNames } from "./reminders"
-import { verifierNames, resolveVerifier } from "./verifier"
+import { isVerifierOn } from "./verifier"
 
 // At start, shows a warning toast for every agent .md file with problems, or a "loaded" toast when there are none.
 // Adds an "Agent-plus" section to the sidebar with the agent-plus settings of the session's agent.
@@ -20,20 +20,18 @@ function sidebarLines(keys: Record<string, string>, agent?: string) {
     lines.push(`reminder: ${reminderLabel}`)
   }
   if ("automode" in keys) lines.push(`automode: ${onOff(keys.automode)}`)
+  if ("planning" in keys) lines.push(`planning: ${onOff(keys.planning)}`)
   if ("clockwork" in keys) lines.push(`clockwork: ${onOff(keys.clockwork)}`)
-  if ("verifier" in keys) {
-    const v = keys.verifier?.trim() ?? ""
-    const on = resolveVerifier(v, agent) ? "on" : "off"
-    lines.push(`verifier: ${on}${verifierNames.includes(v) ? ` (${v})` : ""}`)
-  }
+  if ("verifier" in keys) lines.push(`verifier: ${isVerifierOn(keys.verifier) ? "on" : "off"}`)
   if ("verifier_every" in keys) lines.push(`verifier_every: ${keys.verifier_every || "1"}`)
+  if ("verifier_max_nags" in keys) lines.push(`verifier_max_nags: ${keys.verifier_max_nags || "1"}`)
   if ("pondering" in keys) lines.push(`pondering: ${onOff(keys.pondering)}`)
   if ("shrink_tools" in keys) lines.push(`shrink_tools: ${onOff(keys.shrink_tools)}`)
   if ("greenlight" in keys) lines.push(`greenlight: ${onOff(keys.greenlight)}`)
   if ("max_tool_repeat" in keys) lines.push(`max_tool_repeat: ${keys.max_tool_repeat}`)
   if ("tag_filter" in keys) lines.push(`tag_filter: ${onOff(keys.tag_filter)}`)
   if ("adaptive_thinking" in keys) lines.push(`adaptive_thinking: ${onOff(keys.adaptive_thinking)}`)
-  if ("debug" in keys) lines.push(`debug: ${onOff(keys.debug)}`)
+  if ("debug" in keys) lines.push(`debug: ${keys.debug}`)
   if ("reasoning_effort" in keys && "value" in requestValue("reasoning_effort", keys.reasoning_effort))
     lines.push(`reasoning_effort: ${keys.reasoning_effort}`)
   for (const k of BODY) {
@@ -48,25 +46,26 @@ function sidebarLines(keys: Record<string, string>, agent?: string) {
   return lines
 }
 
-// Adds the last verdict to the verifier line, keeping the preset label.
-// Mutates `ls` in place. No-op when there is no verifier line.
+// Appends the last verdict to the "verifier: on" line.
+// Mutates `ls` in place. No-op when the verifier is off.
 export function applyVerifierVerdict(ls: string[], verdict: string) {
-  const idx = ls.findIndex((l) => l.startsWith("verifier: on"))
+  const idx = ls.indexOf("verifier: on")
   if (idx < 0) return
-  const preset = ls[idx].match(/^verifier: on(?: \(([^)]*)\))?/)?.[1]?.trim()
-  ls[idx] = preset ? `verifier: on (${preset}, last: ${verdict})` : `verifier: on (last: ${verdict})`
+  ls[idx] = `verifier: on (last: ${verdict})`
 }
 
 export { sidebarLines }
 
 // The /agent-plus menu rows: toggles flip with space or enter; text rows open a prompt;
 // reminder opens a name / edit / off picker.
-const ROWS: { key: string; kind: "toggle" | "text" | "reminder" | "choice" | "preset"; title?: string; on?: string; off?: string; values?: string[]; labels?: Record<string, string>; offLabel?: string; defaultLabel?: string; presets?: string[] }[] = [
+const ROWS: { key: string; kind: "toggle" | "text" | "reminder" | "choice"; title?: string; on?: string; off?: string; values?: string[]; labels?: Record<string, string>; offLabel?: string; defaultLabel?: string }[] = [
   { key: "reminder", kind: "reminder", defaultLabel: "off" },
   { key: "automode", kind: "toggle", defaultLabel: "off" },
+  { key: "planning", kind: "toggle", defaultLabel: "off" },
   { key: "clockwork", kind: "toggle", defaultLabel: "off" },
-  { key: "verifier", kind: "preset", defaultLabel: "off", presets: verifierNames },
+  { key: "verifier", kind: "toggle", defaultLabel: "off" },
   { key: "verifier_every", kind: "text", defaultLabel: "1" },
+  { key: "verifier_max_nags", kind: "text", defaultLabel: "1" },
   { key: "pondering", kind: "toggle", defaultLabel: "off" },
   { key: "shrink_tools", kind: "toggle", defaultLabel: "off" },
   { key: "greenlight", kind: "toggle", defaultLabel: "off" },
@@ -77,7 +76,7 @@ const ROWS: { key: string; kind: "toggle" | "text" | "reminder" | "choice" | "pr
   { key: "thinking_token_budget", kind: "text", title: "thinking_budget", defaultLabel: "off" },
   { key: "temperature", kind: "choice", values: ["0", "0.2", "0.4", "0.6", "0.7", "0.8", "0.9", "1"], offLabel: "default (model)" },
   { key: "setting_panel", kind: "toggle", defaultLabel: "on" },
-  { key: "debug", kind: "toggle", defaultLabel: "on" },
+  { key: "debug", kind: "choice", values: ["info", "wire"], offLabel: "off" },
 ]
 
 export default {
@@ -88,7 +87,7 @@ export default {
     for (const file of await allAgentFiles(directory)) {
       const keys = frontmatter(await read(file))
       const agent = path.basename(file, ".md")
-      setDebug(agent, keys.debug !== "off")
+      setDebug(agent, keys.debug ?? "off")
       const found = await problems(keys)
       if (!found.length) continue
       warned = true
@@ -185,20 +184,21 @@ export default {
           () => agent() && { agent: agent()!, version: agentsVersion() },
           async ({ agent }) => {
             const keys = frontmatter((await agentFile(directory, agent)).text)
-            setDebug(agent, keys.debug !== "off")
+            setDebug(agent, keys.debug ?? "off")
             return keys.setting_panel === "off" ? null : { lines: sidebarLines(keys, agent), keys }
           },
         )
         // Cache hit percent from the last assistant message.
-        // const cacheLine = createMemo(() => {
-        //   const msgs = ctx.data.session.message.list(props.sessionID) ?? []
-        //   const last = [...msgs].reverse().find((m: any) => m.type === "assistant" && m.tokens)
-        //   if (!last) return "cache: -"
-        //   const t = last.tokens
-        //   const total = t.input + t.cache.read
-        //   const pct = total > 0 ? ((t.cache.read / total) * 100).toFixed(1) : "0.0"
-        //   return `cache: ${pct}%`
-        // })
+        const cacheLine = createMemo(() => {
+          const msgs = ctx.data.session.message.list(props.sessionID) ?? []
+          const last = [...msgs].reverse().find((m: any) => m.type === "assistant" && m.tokens)
+          if (!last) return "cache: -"
+          const t = last.tokens
+          if (!t.cache || (t.cache.read === 0 && t.cache.write === 0)) return "cache: —"
+          const total = t.input + t.cache.read
+          const pct = total > 0 ? ((t.cache.read / total) * 100).toFixed(1) : "0.0"
+          return `cache: ${pct}%`
+        })
         const shown = createMemo(() => {
           const data = lines()
           if (!data) return []
@@ -206,8 +206,8 @@ export default {
           const keys = data.keys
           const je = judgeText()[props.sessionID]
           const at = adaptiveStatus()[props.sessionID]
-          const echoOn = keys.debug !== "off"
-          const ls: string[] = [...base] // cacheLine()
+          const echoOn = !!keys.debug && keys.debug !== "off"
+          const ls: string[] = [...base, cacheLine()]
           if (echoOn) {
             const ts = je?.at ?? new Date().toTimeString().slice(0, 8)
             const THINKING_BUDGETS: Record<string, number> = { low: 512, medium: 1024, high: 4096 }
@@ -331,7 +331,8 @@ export default {
         const { file, text } = await agentFile(directory, agent)
         if (!file) return
         const cur = frontmatter(text)[row.key]
-        const value = !cur || cur === (row.off ?? "off") ? (row.on ?? "on") : (row.off ?? "off")
+        const current = cur ?? row.defaultLabel ?? "off"
+        const value = current === (row.off ?? "off") ? (row.on ?? "on") : (row.off ?? "off")
         await writeAgentSetting(directory, agent, row.key, value)
         log(`tui: settings set agent=${agent} ${row.key}=${value}`, agent)
       }
@@ -343,7 +344,7 @@ export default {
           return
         }
         const keys = frontmatter(text)
-        setDebug(agent, keys.debug !== "off")
+        setDebug(agent, keys.debug ?? "off")
         const pick = await ctx.ui.dialog.select({
           title: `agent-plus · ${agent}`,
           current: focusKey,
@@ -408,42 +409,6 @@ export default {
           })
           if (choice === "off") await removeAgentSetting(directory, agent, row.key)
           else if (choice) await writeAgentSetting(directory, agent, row.key, choice)
-          continue
-        }
-        if (row.kind === "preset") {
-          const names = row.presets ?? []
-          let pendingEdit = false
-          const choice = await ctx.ui.dialog.select({
-            title: row.key,
-            options: [
-              ...names.map((p) => ({ title: p, value: p, footer: keys[row.key] === p ? "current" : "" })),
-              { title: "edit…", value: "\u0000edit", footer: keys[row.key] && !names.includes(keys[row.key]) && keys[row.key] !== "off" ? "current" : "" },
-              { title: "off", value: "off", footer: keys[row.key] === "off" ? "current" : "" },
-            ],
-            actions: [
-              {
-                bind: "space",
-                title: "edit",
-                onTrigger: (v: string) => {
-                  if (v !== "\u0000edit") return
-                  pendingEdit = true
-                  ctx.ui.dialog.clear()
-                },
-              },
-            ],
-          })
-          const editValue = () => {
-            const cur = keys[row.key] ?? ""
-            return cur && !names.includes(cur) && cur !== "off" ? cur : ""
-          }
-          if (pendingEdit || choice === "\u0000edit") {
-            const typed = await ctx.ui.dialog.prompt({ title: row.key, value: editValue() })
-            if (typed !== undefined && typed.trim()) await writeAgentSetting(directory, agent, row.key, typed.trim())
-            continue
-          }
-          if (!choice) continue
-          if (choice === "off") await removeAgentSetting(directory, agent, row.key)
-          else await writeAgentSetting(directory, agent, row.key, choice)
           continue
         }
         if (row.kind === "reminder") {

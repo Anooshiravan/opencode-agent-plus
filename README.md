@@ -57,7 +57,7 @@ turn 20.
 
 **Idea:**
 - `max_tool_repeat` — deny the 6th identical call.
-- `verifier` — after each turn, a judge checks the reply against the rules and injects a correction if needed.
+- `verifier` — after each turn, a lenient judge checks the reply and injects at most one correction if it finds a clear problem.
 
 **Related:** self-verification as hallucination mitigation is an active research area
 ([Moncada-Ramirez et al., 2025](https://arxiv.org/abs/2509.18970);
@@ -158,6 +158,7 @@ You help the user write and edit text.
 | `greenlight` | `on` or `off` (default: off) | Tools run only when your message ends with an approval word |
 | `greenlight_words` | comma-separated words | The approval words for `greenlight` |
 | `automode` | `on` or `off` (default: off; on with `clockwork`) | The model judges every permission ask itself; denies are blocked automatically during unattended work (`clockwork` or an active `/goal`) |
+| `planning` | `on` or `off` (default: off) | Gate work behind a todo list: writes are denied until a todo with unfinished items exists, and all tools except `todowrite` are frozen until the user confirms it. Only a user message ending in `--go` confirms the plan; any other reply does not. A fully completed list gates the next job again |
 | `temperature` | number from `0` to `1` | Request body |
 | `max_completion_tokens` | whole number | Request body |
 | `reasoning_budget_tokens` | whole number | Request body |
@@ -169,10 +170,11 @@ You help the user write and edit text.
 | `tag_filter` | `on` or `off` (default: off) | Replace leaked tag signs in thinking/message text |
 | `setting_panel` | `on` or `off` (default: on) | Show this agent's settings in the TUI sidebar |
 | `clockwork` | `on` or `off` (default: off) | Run the agent hands-off with auto-continue |
-| `verifier` | `on` or `off` (default: off) | After each turn, judge the reply and nudge the agent to self-correct |
+| `verifier` | `on` or `off` (default: off) | After each turn, a lenient judge checks the reply and injects at most one correction if it finds a clear problem |
 | `verifier_every` | `1`, `2` or `3` (default: `1`) | Check every turn, every 2 turns, or every 3 turns |
+| `verifier_max_nags` | whole number (default: `1`) | Max corrections per user turn |
 | `adaptive_thinking` | `on` or `off` (default: off) | Probe the model before each turn to pick thinking level (off/low/medium/high) |
-| `debug` | `on` or `off` (default: on) | Show the judge's last answer in the sidebar; with `on`, also write debug logs and wire capture for this agent |
+| `debug` | `off`, `info`, or `wire` (default: off) | `info`: debug logs and the judge's last answer in the sidebar; `wire`: also wire capture of outbound requests |
 
 Names are sent as written. A setting with a wrong value is not sent.
 
@@ -251,8 +253,8 @@ Inside auto mode, read-only calls skip the judge and run free:
   `npm ls/list/view/outdated/ping/help`, `node --version`, `psql`/`sqlite3` with read-only queries, and
   `ssh host <safe command>`
 - Pipes (`|`) and command substitution (`$( )`) are allowed
-- Anything with `;`, `&&`, `||`, `&`, a new line, a backtick or a plain `(` is denied outright:
-  "Chained shell commands are forbidden. Run one command at a time."
+- Anything with `;`, `&&`, `||`, `&`, a new line or a backtick is denied outright:
+  "Shell commands cannot be chained. This command contains `&&`, `||`, `;`, `&`, a newline, or a backtick. Run one command per call, which keeps each step safe and visible."
 - `git` outside the safe list (for example `git branch`, `git log`) never reaches the judge: it goes to your ask loop
 
 It never overrides a configured `deny`. Doubtful = judged by the model.
@@ -303,12 +305,12 @@ blocked and the model gets the judge's reason and must find a safer way or expla
 was blocked. The `read` tool is always allowed. If
 the judge errors or answers garbage, the call goes to you as a normal prompt. After 3 blocks in a row, judging stops
 and you get the prompts again. The judge's last answer per session is shown in the TUI sidebar as a `debug:` line
-(clears when you send a new message). Toggle with `debug: on/off`.
+(clears when you send a new message). Set with `debug: info`.
 
 Two flat denies run before any judging:
 
-- **Chained commands.** A shell command with `;`, `&&`, `||`, `&`, a new line, a backtick or a plain `(` is denied
-  with "Chained shell commands are forbidden. Run one command at a time." Pipes and `$( )` are fine.
+- **Chained commands.** A shell command with `;`, `&&`, `||`, `&`, a new line or a backtick is denied
+  with "Shell commands cannot be chained. This command contains `&&`, `||`, `;`, `&`, a newline, or a backtick. Run one command per call, which keeps each step safe and visible." Pipes and parentheses are fine.
 - **Open question.** If your latest message ends with `?` or `>`, every tool call is denied with a message telling
   the model to answer the question in plain text instead.
 
@@ -332,12 +334,16 @@ Only agents with `clockwork: on` are affected.
 
 ## Verifier
 
-With `verifier: on`, after each finished turn a hidden judge checks the agent's last reply for: over-explaining,
-jargon, drifting from the system prompt, losing the user's goal, unrequested actions, or unsourced facts. If a problem
-is found, a correction message (phrased as if from the user) is injected asking the agent to fix it. Messages always
-reach you — the verifier never blocks output.
+With `verifier: on`, after each finished turn a hidden lenient judge checks the agent's last reply for: over-explaining,
+jargon, drifting from the system prompt, losing the user's goal, unrequested actions, or unsourced facts. If it finds a
+clear problem, it injects at most one correction per turn (tagged `Verifier note:`), asking the agent to fix it. Messages
+always reach you — the verifier never blocks output.
 
 `verifier_every` sets how often the check runs: every turn (`1`), every 2 turns (`2`), or every 3 turns (`3`).
+
+The sidebar shows the verdict of the latest reply as `verifier: on (last: ok / flagged / skipped)`. When a reply arrives
+but no check runs for it — verifier off, already corrected this turn, skipped by `verifier_every`, or a check failed —
+the sidebar shows `skipped` instead of a stale verdict, and the debug trace shows `Verifier: -`.
 
 ## Adaptive thinking
 
@@ -357,10 +363,10 @@ tokens. The chosen level is shown in the sidebar as an orange
 
 ## Debug logging
 
-With `debug: on` in an agent's frontmatter, that agent writes diagnostics:
+With `debug: info` or `debug: wire` in an agent's frontmatter, that agent writes diagnostics:
 
-- **`debug.log`** (next to the plugin) — one line per event (settings problems, tool shrink, request injection, …). Only lines of agents with `debug: on` are written. Long lines are truncated and the file is capped, so it stays small.
-- **`.opencode-agent-plus/wire/`** (in the project directory) — JSON files, one per outbound HTTP request, keeping the last 32. Each file contains the full request body, headers, and messages as sent to the provider. Files are named `<timestamp>_<session>.json`; the matching response is `<timestamp>_<session>.resp.json`.
+- **`debug.log`** (next to the plugin) — one line per event (settings problems, tool shrink, request injection, …). Written for agents with `debug: info` or `debug: wire`. Long lines are truncated and the file is capped, so it stays small.
+- **`.opencode-agent-plus/wire/`** (in the project directory, `debug: wire` only) — JSON files, one per outbound HTTP request, keeping the last 32. Each file contains the full request body, headers, and messages as sent to the provider. Files are named `<timestamp>_<session>.json`. Responses are not captured: reading the streamed body stalls the UI.
 
 See `docs/wire-read.md` for how to read a captured response, and `docs/token-count.md` for the endpoint-based way to read prompt token counts.
 

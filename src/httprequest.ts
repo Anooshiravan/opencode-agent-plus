@@ -2,7 +2,7 @@
 // Supported keys are listed in frontmatter.ts; a setting with a wrong value is not sent.
 // The thinking budget is sent under every request name the server accepted in the probe.
 import { BODY, TEMPLATE_KWARGS, requestValue, THINKING_BUDGET_KEY, THINKING_BUDGET_NAMES } from "./frontmatter"
-import { budgetNames, ensureBudgetProbe } from "./probe"
+import { budgetNames, ensureBudgetProbe } from "./budget"
 import { log } from "./log"
 
 export interface HttpRequestOptions {
