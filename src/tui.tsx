@@ -21,15 +21,14 @@ function sidebarLines(keys: Record<string, string>, agent?: string) {
   }
   if ("automode" in keys) lines.push(`automode: ${onOff(keys.automode)}`)
   if ("planning" in keys) lines.push(`planning: ${onOff(keys.planning)}`)
+  if ("callosum" in keys) lines.push(`callosum: ${onOff(keys.callosum)}`)
   if ("clockwork" in keys) lines.push(`clockwork: ${onOff(keys.clockwork)}`)
   if ("verifier" in keys) lines.push(`verifier: ${isVerifierOn(keys.verifier) ? "on" : "off"}`)
   if ("verifier_every" in keys) lines.push(`verifier_every: ${keys.verifier_every || "1"}`)
   if ("verifier_max_nags" in keys) lines.push(`verifier_max_nags: ${keys.verifier_max_nags || "1"}`)
-  if ("pondering" in keys) lines.push(`pondering: ${onOff(keys.pondering)}`)
   if ("shrink_tools" in keys) lines.push(`shrink_tools: ${onOff(keys.shrink_tools)}`)
-  if ("greenlight" in keys) lines.push(`greenlight: ${onOff(keys.greenlight)}`)
   if ("max_tool_repeat" in keys) lines.push(`max_tool_repeat: ${keys.max_tool_repeat}`)
-  if ("tag_filter" in keys) lines.push(`tag_filter: ${onOff(keys.tag_filter)}`)
+  if ("sanitize_tags" in keys) lines.push(`sanitize_tags: ${onOff(keys.sanitize_tags)}`)
   if ("adaptive_thinking" in keys) lines.push(`adaptive_thinking: ${onOff(keys.adaptive_thinking)}`)
   if ("debug" in keys) lines.push(`debug: ${keys.debug}`)
   if ("reasoning_effort" in keys && "value" in requestValue("reasoning_effort", keys.reasoning_effort))
@@ -62,15 +61,13 @@ const ROWS: { key: string; kind: "toggle" | "text" | "reminder" | "choice"; titl
   { key: "reminder", kind: "reminder", defaultLabel: "off" },
   { key: "automode", kind: "toggle", defaultLabel: "off" },
   { key: "planning", kind: "toggle", defaultLabel: "off" },
+  { key: "callosum", kind: "toggle", defaultLabel: "off" },
   { key: "clockwork", kind: "toggle", defaultLabel: "off" },
   { key: "verifier", kind: "toggle", defaultLabel: "off" },
   { key: "verifier_every", kind: "text", defaultLabel: "1" },
   { key: "verifier_max_nags", kind: "text", defaultLabel: "1" },
-  { key: "pondering", kind: "toggle", defaultLabel: "off" },
   { key: "shrink_tools", kind: "toggle", defaultLabel: "off" },
-  { key: "greenlight", kind: "toggle", defaultLabel: "off" },
-  { key: "greenlight_words", kind: "text", defaultLabel: "built-in list" },
-  { key: "tag_filter", kind: "toggle", defaultLabel: "off" },
+  { key: "sanitize_tags", kind: "toggle", defaultLabel: "off" },
   { key: "adaptive_thinking", kind: "toggle", defaultLabel: "off" },
   { key: "reasoning_effort", kind: "choice", values: ["low", "medium", "high", "xhigh"], offLabel: "default (model)" },
   { key: "thinking_token_budget", kind: "text", title: "thinking_budget", defaultLabel: "off" },
@@ -106,15 +103,6 @@ export default {
     const [agentsVersion, setAgentsVersion] = createSignal(0)
     const stop = ctx.data.on("agent.updated", () => setAgentsVersion((v) => v + 1))
 
-    // Live pondering state written by the server plugin: { sessionID: "busy" | "idle" }
-    const statusFile = path.join(folder, "pondering.status")
-    const [statuses, setStatuses] = createSignal<Record<string, string>>({})
-    const readStatus = () => {
-      try {
-        setStatuses(JSON.parse(readFileSync(statusFile, "utf8")))
-      } catch {}
-    }
-    watchFile(statusFile, { interval: 300 }, readStatus)
     // Live verifier verdict written by the server plugin: { sessionID: { verdict } }
     const verifierFile = path.join(folder, "verifier.status")
     const [verifierStatus, setVerifierStatus] = createSignal<Record<string, { verdict: string; trace?: string }>>({})
@@ -172,8 +160,6 @@ export default {
       }
       return undefined
     }
-    const [frame, setFrame] = createSignal(0) // spinner frame counter
-    const timer = setInterval(() => setFrame((f) => f + 1), 80)
 
     ctx.ui.slot({
       append: "sidebar.content",
@@ -221,15 +207,7 @@ export default {
           const sv = verifierStatus()[props.sessionID]
           if (sv) applyVerifierVerdict(ls, sv.verdict)
           log(`sidebar: ${JSON.stringify(ls)}`, agent())
-          if (!ls.includes("pondering: on")) return ls
-          const st = statuses()[props.sessionID]
-          const busy = st?.state === "busy"
-          const text = busy ? `pondering: ${"⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[frame() % 10]}` : "pondering: on (idle)"
-          const out = ls.map((l) => (l === "pondering: on" ? text : l))
-          if (!busy && st?.note) out.push("", "Pondering:", ...String(st.note).split("\n"))
-          if (st?.revealed && Array.isArray(st.predictions) && st.predictions.length)
-            out.push("", "Predictions:", ...st.predictions.map((p: string, i: number) => `${i + 1}- ${p}`))
-          return out
+          return ls
         })
         const [open, setOpen] = createSignal(true)
         return (
@@ -480,8 +458,6 @@ export default {
     }))
 
     return () => {
-      clearInterval(timer)
-      unwatchFile(statusFile, readStatus)
       unwatchFile(verifierFile, readVerifier)
       unwatchFile(adaptiveFile, readAdaptive)
       unwatchFile(probeStatusFile, readProbe)

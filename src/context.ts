@@ -29,6 +29,14 @@ export function appendBlock(event: any, tag: string, text: string, header = "Aut
   event.messages.push(block)
 }
 
+// Appends `text` as plain user text: no tag, no header, no prefix/suffix.
+// Same ordering rule as appendBlock: always AFTER the last user message.
+export function appendPlain(event: any, text: string) {
+  const Message = event.messages[0].constructor
+  const block = new Message({ role: "user", content: [{ type: "text", text }] })
+  event.messages.push(block)
+}
+
 // Real user messages only: skips injections wrapped in <system-reminder>
 // (ours and other plugins').
 export function realUserTexts(messages: any[]): string[] {
@@ -43,7 +51,7 @@ export function realUserTexts(messages: any[]): string[] {
   return texts
 }
 
-// The reminder text for a request: the agent file's `reminder:`, or off ("").
+// The reminder for a request: the agent file's `reminder:`, or off (null/"").
 export async function reminderText(keys: Record<string, string>, agent?: string) {
-  return resolveReminder(keys.reminder, agent) ?? ""
+  return resolveReminder(keys.reminder, agent) ?? null
 }

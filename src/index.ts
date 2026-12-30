@@ -1,14 +1,13 @@
 import { agentFile, frontmatter, problems } from "./frontmatter"
-import { appendBlock, reminderText } from "./context"
+import { appendBlock, appendPlain, reminderText } from "./context"
 import { log, setDebug } from "./log"
-import { greenLight } from "./greenlight"
 import { maxToolRepeat } from "./repetition"
 
 import { autoMode } from "./automode"
+import { callosum } from "./callosum"
 import { planning } from "./planning"
 import { httpRequest, budgetInject } from "./httprequest"
-import { pondering } from "./pondering"
-import { tagFilter } from "./tagfilter"
+import { tagFilter } from "./sanitizetags"
 import { clockwork } from "./clockwork"
 import { verifier } from "./verifier"
 import { shortToolsDescription } from "./shorttools"
@@ -34,12 +33,13 @@ export default {
         const found = await problems(keys)
         if (found.length) log(`server: problems file=${file} found=${found.join("; ")}`, agent)
       }
+      // Callosum owns the session: interfering features are forced off.
+      if (keys.callosum === "on") {
+        for (const k of ["clockwork", "verifier", "reminder", "planning", "max_tool_repeat", "sanitize_tags", "adaptive_thinking", "shrink_tools", "debug"]) delete keys[k]
+        keys.automode = "on" // auto mode stays on; every ask is denied outright
+      }
       return { file, keys }
     }
-
-    // `greenlight: on` — deny tools unless the user's latest message ends with a go-ahead word.
-    // Registered first so its deny wins and the anti-loop below does not count a denied call.
-    await greenLight(ctx, { settings })
 
     // `automode: on` (implied by `clockwork: on`) — the model judges every permission ask itself.
     await autoMode(ctx, { settings })
@@ -50,11 +50,11 @@ export default {
     // `max_tool_repeat: n` — deny a tool after n calls in a row within one user message.
     await maxToolRepeat(ctx, { settings })
 
-    // `pondering: on` — think during idle time; the result rides into the next user message.
-    await pondering(ctx, { settings })
-
-    // `tag_filter: on` — swap stray tag signs in thinking/message text for safe look-alikes.
+    // `sanitize_tags: on` — swap stray tag signs in thinking/message text for safe look-alikes.
     await tagFilter(ctx, { settings })
+
+    // `callosum: on` — endless dialogue; the left agent nudges the session.
+    await callosum(ctx, { settings })
 
     // `clockwork: on` — keep the agent going on its own.
     await clockwork(ctx, { settings })
@@ -86,8 +86,11 @@ export default {
       }
       await httpRequest(event, { settings, model })
       await shortToolsDescription(event, { settings })
-      const text = await reminderText(keys, event.agent)
-      if (text) appendBlock(event, "system-reminder", text)
+      const reminder = await reminderText(keys, event.agent)
+      if (reminder?.text) {
+        if (reminder.mode === "user") appendPlain(event, reminder.text)
+        else appendBlock(event, "system-reminder", reminder.text)
+      }
     })
 
     // `adaptive_thinking: on` — probe the model for the thinking level before each turn.

@@ -52,15 +52,15 @@ test("planning: safe commands pass while the todo is unconfirmed", async () => {
   expect(write.effect).toBe("deny")
 })
 
-test("planning: --go suffix skips the gate for that turn", async () => {
+test("planning: --go suffix does not bypass the gate without a confirmed todo", async () => {
   const ctx = mockCtx()
   await planning(ctx as any, { settings: settings({ planning: "on" }) })
   const sessionID = `s${n++}`
-  // No todo at all, but the user message ends with --go: write must pass.
+  // No todo at all, but the user message ends with --go: write is still denied.
   await ctx.sessionHandlers.context({ sessionID, messages: [userMsg("fix the typo --go")] })
   const e = writeAsk(sessionID)
   await ctx.permissionHandlers.evaluate(e)
-  expect(e.effect).toBe("ask") // not denied
+  expect(e.effect).toBe("deny")
 })
 
 test("planning: swapping confirmed items re-freezes until confirmed again", async () => {
@@ -90,6 +90,31 @@ test("planning: swapping confirmed items re-freezes until confirmed again", asyn
   await ctx.sessionHandlers.context({
     sessionID,
     messages: [userMsg("do it"), ...plan, userMsg("yes --go"), ...todoMessages([{ content: "different task", status: "pending" }])],
+  })
+  e = writeAsk(sessionID)
+  await ctx.permissionHandlers.evaluate(e)
+  expect(e.effect).toBe("deny")
+})
+
+test("planning: cancelling a confirmed item re-freezes work", async () => {
+  const ctx = mockCtx()
+  await planning(ctx as any, { settings: settings({ planning: "on" }) })
+  const sessionID = `s${n++}`
+  const plan = todoMessages([{ content: "task A", status: "pending" }, { content: "task B", status: "pending" }])
+  // 1. create -> frozen.
+  await ctx.sessionHandlers.context({ sessionID, messages: [userMsg("do it"), ...plan] })
+  let e = writeAsk(sessionID)
+  await ctx.permissionHandlers.evaluate(e)
+  expect(e.effect).toBe("deny")
+  // 2. confirm with --go -> unfrozen.
+  await ctx.sessionHandlers.context({ sessionID, messages: [userMsg("do it"), ...plan, userMsg("yes --go")] })
+  e = writeAsk(sessionID)
+  await ctx.permissionHandlers.evaluate(e)
+  expect(e.effect).toBe("ask")
+  // 3. cancel one item -> re-frozen.
+  await ctx.sessionHandlers.context({
+    sessionID,
+    messages: [userMsg("do it"), ...plan, userMsg("yes --go"), ...todoMessages([{ content: "task A", status: "pending" }, { content: "task B", status: "cancelled" }])],
   })
   e = writeAsk(sessionID)
   await ctx.permissionHandlers.evaluate(e)
@@ -156,7 +181,7 @@ test("planning: fresh todo freezes all tool calls until the user confirms", asyn
   const e = writeAsk(sessionID)
   await ctx.permissionHandlers.evaluate(e)
   expect(e.effect).toBe("deny")
-  expect(e.message).toContain("not confirmed")
+  expect(e.message).toContain("todo")
 })
 
 test("planning: hard gate lets safe reads pass but denies unsafe shell", async () => {

@@ -290,7 +290,21 @@ test("automode: closing angle bracket is not a question mark", async () => {
   expect(ctx.generated.length).toBe(0)
 })
 
-test("automode: question mark still freezes tool calls", async () => {
+test("automode: question mark freezes unsafe tool calls", async () => {
+  const ctx = mockCtx()
+  await autoMode(ctx as any, { settings: settings({ automode: "on" }), judge: ctx.judge })
+  const sessionID = `s${n++}`
+  await ctx.sessionHandlers.context({
+    sessionID,
+    messages: [{ role: "user", content: [{ text: "can you look closer?" }] }],
+  })
+  const e = ask(sessionID, "rm x")
+  await ctx.permissionHandlers.evaluate(e)
+  expect(e.effect).toBe("deny")
+  expect(ctx.generated.length).toBe(0)
+})
+
+test("automode: question mark lets safe tool calls pass", async () => {
   const ctx = mockCtx()
   await autoMode(ctx as any, { settings: settings({ automode: "on" }), judge: ctx.judge })
   const sessionID = `s${n++}`
@@ -299,6 +313,15 @@ test("automode: question mark still freezes tool calls", async () => {
     messages: [{ role: "user", content: [{ text: "can you look closer?" }] }],
   })
   const e = ask(sessionID, "ls")
+  await ctx.permissionHandlers.evaluate(e)
+  expect(e.effect).toBe("allow")
+  expect(ctx.generated.length).toBe(0)
+})
+
+test("automode: callosum denies every ask outright, no judge call", async () => {
+  const ctx = mockCtx({ verdict: '{"allow": true}' })
+  await autoMode(ctx as any, { settings: settings({ callosum: "on", automode: "on" }), judge: ctx.judge })
+  const e = ask(`s${n++}`, "rm x")
   await ctx.permissionHandlers.evaluate(e)
   expect(e.effect).toBe("deny")
   expect(ctx.generated.length).toBe(0)

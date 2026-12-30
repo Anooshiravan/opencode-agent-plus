@@ -4,7 +4,7 @@
 // the judge.
 
 // Read-only tool actions that need no further checks.
-const SAFE_ACTIONS = new Set(["read", "glob", "grep", "websearch"])
+const SAFE_ACTIONS = new Set(["read", "glob", "grep", "websearch", "webfetch", "skill"])
 
 // Single commands that only read. Two-word commands (git, docker, ssh) are checked separately below.
 const SAFE_COMMANDS = new Set([
@@ -60,8 +60,11 @@ function unquoted(command: string): string {
   return command.replace(/'[^']*'/g, " ")
 }
 
+// Redirects to /dev/null only discard output; other targets write files.
+const DEVNULL = /(?:\d*>&?\s*|&>\s*)\/dev\/null\b/g
+
 function unsafeShell(command: string): boolean {
-  return command.includes("\\") || UNSAFE_CHARS.test(unquoted(command))
+  return command.includes("\\") || UNSAFE_CHARS.test(unquoted(command).replace(DEVNULL, ""))
 }
 
 // Match both separate and attached option values (for example -o out and

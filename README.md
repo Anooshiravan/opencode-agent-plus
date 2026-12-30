@@ -63,19 +63,20 @@ turn 20.
 ([Moncada-Ramirez et al., 2025](https://arxiv.org/abs/2509.18970);
 [MeCo, ACL 2025, arXiv:2502.12961](https://arxiv.org/abs/2502.12961)).
 
-### 6. Idle-time planning (pondering)
-
-Agents only think when the user sends a message. Between turns, they sit idle even when the next step seems obvious.
-
-**Idea:** when the session goes idle, run one quiet generate (not saved to history). The result rides into the next
-user message as a `<pondering>` block the model uses silently.
-
-### 7. Hands-off loop (clockwork)
+### 6. Hands-off loop (clockwork)
 
 For long tasks (refactors, migrations), you want the agent to keep going without clicking "continue" every 30 seconds.
 
 **Idea:** a judge reads the plan and progress after each turn, replies CONTINUE / WAIT / DONE, and the plugin drives
 the loop.
+
+### 7. Endless dialogue (callosum)
+
+One session keeps working forever. A hidden left-hemisphere nudger writes one creative message after every finished
+turn and steers it into the session; the session (right hemisphere) acts on it. No end point — the loop runs until
+the session is interrupted or the plugin unloads. While `callosum: on`, interfering features are disabled
+(clockwork, verifier, reminders, planning, max_tool_repeat, sanitize_tags, adaptive_thinking, shrink_tools,
+wirecapture). Agent files `callosum_left.md` (talker) and `callosum_right.md` (worker) hold the prompts.
 
 ### What is unique here
 
@@ -155,8 +156,6 @@ You help the user write and edit text.
 | --- | --- | --- |
 | `reminder` | `concise`, `patient`, `planner`, `off`, or text (one line or a `\|` block) | Built-in or custom reminder, added as the last message of every model request |
 | `max_tool_repeat` | whole number | Max times the same tool call may repeat in a row |
-| `greenlight` | `on` or `off` (default: off) | Tools run only when your message ends with an approval word |
-| `greenlight_words` | comma-separated words | The approval words for `greenlight` |
 | `automode` | `on` or `off` (default: off; on with `clockwork`) | The model judges every permission ask itself; denies are blocked automatically during unattended work (`clockwork` or an active `/goal`) |
 | `planning` | `on` or `off` (default: off) | Gate work behind a todo list: writes are denied until a todo with unfinished items exists, and all tools except `todowrite` are frozen until the user confirms it. Only a user message ending in `--go` confirms the plan; any other reply does not. A fully completed list gates the next job again |
 | `temperature` | number from `0` to `1` | Request body |
@@ -166,9 +165,9 @@ You help the user write and edit text.
 | `thinking_token_budget` | whole number | Request body, under every thinking-budget name the server accepts (`thinking_budget`, `chat_template_kwargs.thinking_budget`); shown as `thinking_budget` in the menu |
 | `enable_thinking` | `true` or `false` | Request body, under `chat_template_kwargs` |
 | `shrink_tools` | `on` or `off` (default: off) | Replace long tool descriptions with shorter ones |
-| `pondering` | `on` or `off` (default: off) | Run a quiet thinking request when the session goes idle |
-| `tag_filter` | `on` or `off` (default: off) | Replace leaked tag signs in thinking/message text |
+| `sanitize_tags` | `on` or `off` (default: off) | Replace leaked tag signs in thinking/message text |
 | `setting_panel` | `on` or `off` (default: on) | Show this agent's settings in the TUI sidebar |
+| `callosum` | `on` or `off` (default: off) | Endless dialogue: a left-hemisphere nudger writes a creative message after every turn and steers it into the session. Disables clockwork, verifier, reminders, planning, max_tool_repeat, sanitize_tags, adaptive_thinking, shrink_tools, wirecapture while on |
 | `clockwork` | `on` or `off` (default: off) | Run the agent hands-off with auto-continue |
 | `verifier` | `on` or `off` (default: off) | After each turn, a lenient judge checks the reply and injects at most one correction if it finds a clear problem |
 | `verifier_every` | `1`, `2` or `3` (default: `1`) | Check every turn, every 2 turns, or every 3 turns |
@@ -267,26 +266,12 @@ Known unsafe flags are refused, e.g. `find -exec`, `rg --pre`, `sort -o`, `git b
 With `max_tool_repeat: 5`, the same tool call (same tool, same arguments) may repeat at most 5 times in a row.
 The 6th is denied with a message telling the model to stop. The count resets when you send a new message.
 
-## Pondering
-
-With `pondering: on`, when the session goes idle the plugin runs one quiet
-thinking request in it (opencode's transient generate: same conversation, not
-saved to history). The model ponders where the conversation is going. The
-result rides into your next message as a `<pondering>` block, which the model
-uses silently — like the reminder, it never replies to it.
-
 ## Tag filter
 
-With `tag_filter: on`, tag signs (`<`, `>`, `|`) that leak into the
+With `sanitize_tags: on`, tag signs (`<`, `>`, `|`) that leak into the
 thinking or message text are swapped for safe look-alikes, so they cannot break
 the next turn. Tool calls are not touched. When a message was changed, a short
 note is added so you do not copy broken code from it.
-
-## Green light
-
-With `greenlight: on`, tool calls are denied unless your latest message ends with an approval word (in its last
-3 words), like "run the tests, go". Deny messages tell you to approve or answer without tools. The `read` tool
-is always allowed. Set your own words with `greenlight_words: yes, do, go`.
 
 ## Auto mode
 

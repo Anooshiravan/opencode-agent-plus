@@ -19,9 +19,9 @@ test("no frontmatter, empty, and unknown keys", () => {
 })
 
 test("reports misspelled keys and wrong values", async () => {
-  const found = await problems({ temprature: "1", greenlight: "maybe" })
+  const found = await problems({ temprature: "1", automode: "maybe" })
   expect(found).toContain("temprature → temperature")
-  expect(found).toContain("greenlight: must be on or off")
+  expect(found).toContain("automode: must be on or off")
 })
 
 test("debug accepts off, info, wire", async () => {

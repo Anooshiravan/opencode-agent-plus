@@ -61,7 +61,7 @@ const OPENCODE_KEYS = [
   "disabled",
   "request",
 ]
-const KNOWN = new Set([...OPENCODE_KEYS, "reminder", "greenlight", "greenlight_words", "automode", "planning", "pondering", "tag_filter", "clockwork", "verifier", "verifier_every", "verifier_max_nags", "shrink_tools", "setting_panel", "max_tool_repeat", "adaptive_thinking", "debug", ...BODY, ...TEMPLATE_KWARGS])
+const KNOWN = new Set([...OPENCODE_KEYS, "reminder", "callosum", "automode", "planning", "sanitize_tags", "clockwork", "verifier", "verifier_every", "verifier_max_nags", "shrink_tools", "setting_panel", "max_tool_repeat", "adaptive_thinking", "debug", ...BODY, ...TEMPLATE_KWARGS])
 
 export const read = (file: string) => readFile(file, "utf8").catch(() => "")
 
@@ -120,16 +120,14 @@ export function frontmatter(text: string): Record<string, string> {
 // first in the frontmatter, in this order. Other keys keep their order below.
 const SETTING_ORDER = [
   "reminder",
+  "callosum",
   "automode",
   "clockwork",
   "verifier",
   "verifier_every",
   "verifier_max_nags",
-  "pondering",
-  "tag_filter",
+  "sanitize_tags",
   "shrink_tools",
-  "greenlight",
-  "greenlight_words",
   "adaptive_thinking",
   "reasoning_effort",
   "thinking_token_budget",
@@ -243,7 +241,7 @@ export function requestValue(key: string, value: string): { value: number | bool
 
 // Everything wrong in an agent file: misspelled keys and wrong values.
 export async function problems(keys: Record<string, string>) {
-  const ON_OFF = ["greenlight", "automode", "planning", "pondering", "tag_filter", "clockwork", "shrink_tools", "setting_panel", "adaptive_thinking"]
+  const ON_OFF = ["callosum", "automode", "planning", "sanitize_tags", "clockwork", "shrink_tools", "setting_panel", "adaptive_thinking"]
   const flags = ON_OFF.flatMap((k) => (keys[k] && !["on", "off"].includes(keys[k]) ? [`${k}: must be on or off`] : []))
   const choices = Object.keys(CHOICES).flatMap((k) =>
     keys[k] && !CHOICES[k].includes(keys[k]) ? [`${k}: must be one of ${CHOICES[k].join(", ")}`] : [],

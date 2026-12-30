@@ -4,7 +4,7 @@ import { isSafeToolCall } from "./safetoolcall"
 const safe = (cmd: string) => isSafeToolCall("shell", [cmd])
 
 test("read-only tools are safe", () => {
-  for (const a of ["read", "glob", "grep", "websearch"]) expect(isSafeToolCall(a, [])).toBe(true)
+  for (const a of ["read", "glob", "grep", "websearch", "skill"]) expect(isSafeToolCall(a, [])).toBe(true)
 })
 
 test("safe shell commands", () => {

@@ -148,17 +148,27 @@ export async function autoMode(ctx: any, options: AutoModeOptions) {
         return
       }
     }
-    // A question from the user freezes tool calls until it is answered.
+    // A question from the user freezes tool calls until it is answered,
+    // except read-only ones.
     const lastUser = (userTexts.get(String(event.sessionID)) ?? []).at(-1) ?? ""
-    if (/\?\s*$/.test(lastUser)) {
+    if (/\?\s*$/.test(lastUser) && !isSafeToolCall(event.action, event.resources ?? [])) {
       event.effect = "deny"
       event.message =
-        "The user is asking a question. All tool calls are forbidden until the question is answered. Answer in plain text, stay on the question, and do not retry the tool. NEVER run a tool call in the middle of a conversation."
+        "The user's last message ends with a question mark (?), so they are asking a question. All write (unsafe) tool calls are forbidden until the question is answered. Use read-only tools and answer in plain text. Stay on the question. Do NOT attempt to continue any other work. Do NOT retry the failed tool calls."
       log(`automode: tool call denied (open question) session=${String(event.sessionID)}`, event.agent)
       return
     }
     // Only permission asks are judged; opencode.json allow and deny are final.
     if (event.effect !== "ask") return
+    // Callosum: no user interaction — every ask is denied outright.
+    if (keys.callosum === "on") {
+      event.effect = "deny"
+      event.message =
+        "Callosum is on: this session runs without user interaction. Every permission ask is denied. " +
+        "Do not retry — find a way that needs no permission, or explain what you tried."
+      log(`automode: callosum denied ask session=${String(event.sessionID)} action=${event.action}`, event.agent)
+      return
+    }
     // OpenCode could not analyze this command. Do not let our parser or judge
     // guess about hidden shell syntax.
     if (event.action === "shell" && typeof event.metadata?.reason === "string") {
