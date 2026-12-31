@@ -154,7 +154,7 @@ export async function autoMode(ctx: any, options: AutoModeOptions) {
     if (/\?\s*$/.test(lastUser) && !isSafeToolCall(event.action, event.resources ?? [])) {
       event.effect = "deny"
       event.message =
-        "The user's last message ends with a question mark (?), so they are asking a question. All write (unsafe) tool calls are forbidden until the question is answered. Use read-only tools and answer in plain text. Stay on the question. Do NOT attempt to continue any other work. Do NOT retry the failed tool calls."
+        "STOP! Do not retry. The user asked a question. Answer in plain text first. Commands work only after answering."
       log(`automode: tool call denied (open question) session=${String(event.sessionID)}`, event.agent)
       return
     }

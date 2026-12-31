@@ -4,7 +4,8 @@
 // - Conditions not satisfied: safe commands pass, unsafe commands are denied.
 // - Conditions satisfied: all commands pass.
 // - `todowrite` always passes so the plan can be built.
-// - Status update -> todo valid. Anything else -> todo invalid.
+// - Status update (pending -> completed) -> todo valid. Reopening a completed
+//   item or changing text -> todo invalid.
 import { log } from "./log"
 import { isSafeToolCall } from "./safetoolcall"
 
@@ -14,13 +15,18 @@ export interface PlanningOptions {
   settings: (agent: string) => Promise<{ keys: Record<string, string> }>
 }
 
-const DENY_MESSAGE =
-  "There is no todo list for this session, so nothing has been planned or agreed with the user. Do not do any work yet. Follow these steps in order:\n" +
-  "1. Create a todo list with todowrite.\n" +
-  "2. Show the todo list to the user.\n" +
-  "3. Wait for the user to end their message with --go to confirm the todo. Do NOT remind the user, do not ask \"want me to?\" questions, do NOT rush to run commands, wait for the user.\n" +
-  "4. Start working on items.\n" +
-  "5. After completing each item, update the todo status."
+const NO_TODO_MESSAGE =
+  "STOP. Planning mode is on. But there is no todo list. Create one with todowrite."
+const NO_GO_MESSAGE =
+  "STOP. The todo is not confirmed yet. Wait for the user to send --go."
+const MODIFIED_MESSAGE =
+  "STOP. The todo is invalidated because it was changed after confirmation. Wait for a new --go."
+
+function denyReason(t: SessionState | undefined): string {
+  if (!t?.hasTodo) return NO_TODO_MESSAGE
+  if (t.lastGo === -1) return NO_GO_MESSAGE
+  return MODIFIED_MESSAGE
+}
 
 interface SessionState {
   hasTodo: boolean
@@ -28,13 +34,15 @@ interface SessionState {
   lastTodo: number
   lastGo: number
   confirmedContent: string
+  confirmedCompleted: string[]
 }
 
-function readTodoState(messages: any[]): { hasTodo: boolean; lastTodo: number; lastGo: number; content: string } {
+function readTodoState(messages: any[]): { hasTodo: boolean; lastTodo: number; lastGo: number; content: string; completed: string[] } {
   let hasTodo = false
   let lastTodo = -1
   let lastGo = -1
   let content = ""
+  let completed: string[] = []
 
   messages.forEach((m: any, i: number) => {
     const parts = m.content ?? m.parts ?? []
@@ -53,10 +61,11 @@ function readTodoState(messages: any[]): { hasTodo: boolean; lastTodo: number; l
       lastTodo = i
       hasTodo = todos.some((t: any) => t?.status !== "completed")
       content = todos.filter((t: any) => t?.status !== "cancelled").map((t: any) => String(t?.content ?? "")).join("\n")
+      completed = todos.filter((t: any) => t?.status === "completed").map((t: any) => String(t?.content ?? ""))
     }
   })
 
-  return { hasTodo, lastTodo, lastGo, content }
+  return { hasTodo, lastTodo, lastGo, content, completed }
 }
 
 export async function planning(ctx: any, options: PlanningOptions) {
@@ -68,11 +77,13 @@ export async function planning(ctx: any, options: PlanningOptions) {
     const sessionID = String(event.sessionID)
     const s = readTodoState(event.messages)
     const prev = state.get(sessionID)
+    // A completed item that is pending again invalidates the confirmation.
+    const reopened = (prev?.confirmedCompleted ?? []).some((c) => !s.completed.includes(c))
 
     let awaiting: boolean
     if (!prev || s.lastTodo > prev.lastTodo || s.lastGo > prev.lastGo) {
-      awaiting = s.hasTodo && s.lastTodo > s.lastGo && s.content !== (prev?.confirmedContent ?? "")
-    } else if (!prev!.awaiting && s.content !== prev!.confirmedContent) {
+      awaiting = s.hasTodo && s.lastTodo > s.lastGo && (s.content !== (prev?.confirmedContent ?? "") || reopened)
+    } else if (!prev!.awaiting && (s.content !== prev!.confirmedContent || reopened)) {
       awaiting = true
     } else {
       awaiting = prev!.awaiting
@@ -84,6 +95,7 @@ export async function planning(ctx: any, options: PlanningOptions) {
       lastTodo: s.lastTodo,
       lastGo: s.lastGo,
       confirmedContent: awaiting ? prev?.confirmedContent ?? "" : s.content,
+      confirmedCompleted: awaiting ? prev?.confirmedCompleted ?? [] : s.completed,
     })
   })
 
@@ -105,7 +117,7 @@ export async function planning(ctx: any, options: PlanningOptions) {
     // Conditions not satisfied: safe commands pass, unsafe commands are denied.
     if (isSafeToolCall(event.action, event.resources ?? [])) return
     event.effect = "deny"
-    event.message = DENY_MESSAGE
+    event.message = denyReason(t)
     log(`planning: denied (unsafe, conditions not satisfied) action=${event.action} session=${String(event.sessionID)}`, event.agent)
   })
 }
